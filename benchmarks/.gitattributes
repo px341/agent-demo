@@ -1,0 +1,2 @@
+# Quoted CSV fields preserve source questions and raw model output verbatim.
+*/predictions.csv whitespace=-blank-at-eol

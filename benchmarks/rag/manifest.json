@@ -1,0 +1,64 @@
+{
+  "model": "Qwen/Qwen3-8B",
+  "model_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+  "precision": "NF4 4-bit, double quantization, BF16 compute",
+  "enable_thinking": false,
+  "decoding": "greedy",
+  "max_new_tokens": 256,
+  "max_context_tokens": 8192,
+  "rgb": {
+    "git_revision": "65ec39e40e7dc9abb50e9bf1b4f32be3f6f16615",
+    "language": "Chinese",
+    "dataset": "zh_refine",
+    "questions": 300,
+    "conditions": [
+      0.0,
+      0.6
+    ],
+    "passage_num": 5,
+    "shuffle_seed": 2333,
+    "prompt": "upstream config/instruction.yaml",
+    "metric": "upstream required-answer substring matching"
+  },
+  "multihop": {
+    "dataset_revision": "71ac0d0bd1f951d2d6b70311f7d2ae404e1ffa82",
+    "git_revision": "c1c1287aa60a94acf9c4d20c891c9cd611a0f6e8",
+    "questions": 2556,
+    "corpus_documents": 609,
+    "chunks": 6806,
+    "retriever": "BM25Okapi",
+    "bm25_k1": 1.5,
+    "bm25_b": 0.75,
+    "bm25_epsilon": 0.25,
+    "chunk_tokens": 256,
+    "chunk_overlap_tokens": 25,
+    "chunker": "Qwen token offsets, prefer sentence boundaries in latter half of window",
+    "metadata": [
+      "title",
+      "source",
+      "published_at"
+    ],
+    "top_k": 10,
+    "prompt": "upstream qa_llama.py build_prompt",
+    "null_queries_in_qa": true,
+    "null_queries_in_retrieval_metrics": false
+  },
+  "total_generations": 3156,
+  "max_input_tokens": 3318,
+  "prepare_seconds": 238.12641758700192,
+  "data_sha256": {
+    "rgb_zh_refine.jsonl": "7a5c7547dcfa1b83429b53a41644453508f820f502d3817312cbf8051afb4563",
+    "rgb_instruction.yaml": "0232a62c325544f7527d0c35bf672169f4ec14f04af722b22c2ea381070390e3",
+    "corpus.json": "20b61b5ab84de84a927420c5d265b7ec8d859ae49980699958a787ade9e4d28f",
+    "MultiHopRAG.json": "03cfb4926461f868684903aadc8024447bdda5bb3f6804741424cce338515bff",
+    "chunks.json": "25418f58921f0f7af907d7774b92a41ee7ca91240c0e8f5d7d644e2930ab0278"
+  },
+  "cases_sha256": "2391216d60f198972c70b32d8b33fc65b4d0e512598f15dfd20c4068e776d6cb",
+  "versions": {
+    "torch": "2.7.1+cu118",
+    "transformers": "5.19.0",
+    "bitsandbytes": "0.50.2",
+    "rank-bm25": "0.2.2",
+    "numpy": "2.4.6"
+  }
+}

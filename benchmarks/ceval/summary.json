@@ -1,0 +1,467 @@
+{
+  "status": "PASS",
+  "benchmark": "C-Eval validation",
+  "model": "Qwen3-8B",
+  "correct": 1043,
+  "questions": 1346,
+  "subjects": 52,
+  "accuracy": 0.774888558692422,
+  "macro_subject_accuracy": 0.7779864663924237,
+  "evaluation_seconds": 89.83093310298864,
+  "settings": {
+    "precision": "NF4, double quantization, BF16 compute",
+    "num_fewshot": 5,
+    "batch_size_per_gpu": 8,
+    "gpu_indices": [
+      0,
+      2,
+      3
+    ],
+    "scoring": "standard harness multiple-choice loglikelihood, answer-only",
+    "chat_template": false
+  },
+  "categories": {
+    "Other": {
+      "correct": 292,
+      "total": 384,
+      "accuracy": 0.7604166666666666
+    },
+    "STEM": {
+      "correct": 314,
+      "total": 430,
+      "accuracy": 0.7302325581395349
+    },
+    "Humanities": {
+      "correct": 201,
+      "total": 257,
+      "accuracy": 0.7821011673151751
+    },
+    "Social Science": {
+      "correct": 236,
+      "total": 275,
+      "accuracy": 0.8581818181818182
+    }
+  },
+  "subject_scores": [
+    {
+      "subject": "accountant",
+      "subject_zh": "注册会计师",
+      "category": "Other",
+      "correct": 37,
+      "total": 49,
+      "accuracy": 0.7551020408163265
+    },
+    {
+      "subject": "advanced_mathematics",
+      "subject_zh": "高等数学",
+      "category": "STEM",
+      "correct": 10,
+      "total": 19,
+      "accuracy": 0.5263157894736842
+    },
+    {
+      "subject": "art_studies",
+      "subject_zh": "艺术学",
+      "category": "Humanities",
+      "correct": 25,
+      "total": 33,
+      "accuracy": 0.7575757575757576
+    },
+    {
+      "subject": "basic_medicine",
+      "subject_zh": "基础医学",
+      "category": "Other",
+      "correct": 16,
+      "total": 19,
+      "accuracy": 0.8421052631578947
+    },
+    {
+      "subject": "business_administration",
+      "subject_zh": "工商管理",
+      "category": "Social Science",
+      "correct": 28,
+      "total": 33,
+      "accuracy": 0.8484848484848485
+    },
+    {
+      "subject": "chinese_language_and_literature",
+      "subject_zh": "中国语言文学",
+      "category": "Humanities",
+      "correct": 16,
+      "total": 23,
+      "accuracy": 0.6956521739130435
+    },
+    {
+      "subject": "civil_servant",
+      "subject_zh": "公务员",
+      "category": "Other",
+      "correct": 35,
+      "total": 47,
+      "accuracy": 0.7446808510638298
+    },
+    {
+      "subject": "clinical_medicine",
+      "subject_zh": "临床医学",
+      "category": "Other",
+      "correct": 14,
+      "total": 22,
+      "accuracy": 0.6363636363636364
+    },
+    {
+      "subject": "college_chemistry",
+      "subject_zh": "大学化学",
+      "category": "STEM",
+      "correct": 17,
+      "total": 24,
+      "accuracy": 0.7083333333333334
+    },
+    {
+      "subject": "college_economics",
+      "subject_zh": "大学经济学",
+      "category": "Social Science",
+      "correct": 35,
+      "total": 55,
+      "accuracy": 0.6363636363636364
+    },
+    {
+      "subject": "college_physics",
+      "subject_zh": "大学物理",
+      "category": "STEM",
+      "correct": 13,
+      "total": 19,
+      "accuracy": 0.6842105263157895
+    },
+    {
+      "subject": "college_programming",
+      "subject_zh": "大学编程",
+      "category": "STEM",
+      "correct": 31,
+      "total": 37,
+      "accuracy": 0.8378378378378378
+    },
+    {
+      "subject": "computer_architecture",
+      "subject_zh": "计算机组成",
+      "category": "STEM",
+      "correct": 17,
+      "total": 21,
+      "accuracy": 0.8095238095238095
+    },
+    {
+      "subject": "computer_network",
+      "subject_zh": "计算机网络",
+      "category": "STEM",
+      "correct": 12,
+      "total": 19,
+      "accuracy": 0.631578947368421
+    },
+    {
+      "subject": "discrete_mathematics",
+      "subject_zh": "离散数学",
+      "category": "STEM",
+      "correct": 5,
+      "total": 16,
+      "accuracy": 0.3125
+    },
+    {
+      "subject": "education_science",
+      "subject_zh": "教育学",
+      "category": "Social Science",
+      "correct": 26,
+      "total": 29,
+      "accuracy": 0.896551724137931
+    },
+    {
+      "subject": "electrical_engineer",
+      "subject_zh": "注册电气工程师",
+      "category": "STEM",
+      "correct": 22,
+      "total": 37,
+      "accuracy": 0.5945945945945946
+    },
+    {
+      "subject": "environmental_impact_assessment_engineer",
+      "subject_zh": "环境影响评价工程师",
+      "category": "Other",
+      "correct": 27,
+      "total": 31,
+      "accuracy": 0.8709677419354839
+    },
+    {
+      "subject": "fire_engineer",
+      "subject_zh": "注册消防工程师",
+      "category": "Other",
+      "correct": 24,
+      "total": 31,
+      "accuracy": 0.7741935483870968
+    },
+    {
+      "subject": "high_school_biology",
+      "subject_zh": "高中生物",
+      "category": "STEM",
+      "correct": 14,
+      "total": 19,
+      "accuracy": 0.7368421052631579
+    },
+    {
+      "subject": "high_school_chemistry",
+      "subject_zh": "高中化学",
+      "category": "STEM",
+      "correct": 12,
+      "total": 19,
+      "accuracy": 0.631578947368421
+    },
+    {
+      "subject": "high_school_chinese",
+      "subject_zh": "高中语文",
+      "category": "Humanities",
+      "correct": 13,
+      "total": 19,
+      "accuracy": 0.6842105263157895
+    },
+    {
+      "subject": "high_school_geography",
+      "subject_zh": "高中地理",
+      "category": "Social Science",
+      "correct": 18,
+      "total": 19,
+      "accuracy": 0.9473684210526315
+    },
+    {
+      "subject": "high_school_history",
+      "subject_zh": "高中历史",
+      "category": "Humanities",
+      "correct": 18,
+      "total": 20,
+      "accuracy": 0.9
+    },
+    {
+      "subject": "high_school_mathematics",
+      "subject_zh": "高中数学",
+      "category": "STEM",
+      "correct": 9,
+      "total": 18,
+      "accuracy": 0.5
+    },
+    {
+      "subject": "high_school_physics",
+      "subject_zh": "高中物理",
+      "category": "STEM",
+      "correct": 16,
+      "total": 19,
+      "accuracy": 0.8421052631578947
+    },
+    {
+      "subject": "high_school_politics",
+      "subject_zh": "高中政治",
+      "category": "Social Science",
+      "correct": 18,
+      "total": 19,
+      "accuracy": 0.9473684210526315
+    },
+    {
+      "subject": "ideological_and_moral_cultivation",
+      "subject_zh": "思想道德修养与法律基础",
+      "category": "Humanities",
+      "correct": 18,
+      "total": 19,
+      "accuracy": 0.9473684210526315
+    },
+    {
+      "subject": "law",
+      "subject_zh": "法学",
+      "category": "Humanities",
+      "correct": 14,
+      "total": 24,
+      "accuracy": 0.5833333333333334
+    },
+    {
+      "subject": "legal_professional",
+      "subject_zh": "法律职业资格",
+      "category": "Humanities",
+      "correct": 15,
+      "total": 23,
+      "accuracy": 0.6521739130434783
+    },
+    {
+      "subject": "logic",
+      "subject_zh": "逻辑学",
+      "category": "Humanities",
+      "correct": 16,
+      "total": 22,
+      "accuracy": 0.7272727272727273
+    },
+    {
+      "subject": "mao_zedong_thought",
+      "subject_zh": "毛泽东思想和中国特色社会主义理论体系概论",
+      "category": "Social Science",
+      "correct": 22,
+      "total": 24,
+      "accuracy": 0.9166666666666666
+    },
+    {
+      "subject": "marxism",
+      "subject_zh": "马克思主义基本原理",
+      "category": "Social Science",
+      "correct": 18,
+      "total": 19,
+      "accuracy": 0.9473684210526315
+    },
+    {
+      "subject": "metrology_engineer",
+      "subject_zh": "注册计量师",
+      "category": "STEM",
+      "correct": 19,
+      "total": 24,
+      "accuracy": 0.7916666666666666
+    },
+    {
+      "subject": "middle_school_biology",
+      "subject_zh": "初中生物",
+      "category": "STEM",
+      "correct": 20,
+      "total": 21,
+      "accuracy": 0.9523809523809523
+    },
+    {
+      "subject": "middle_school_chemistry",
+      "subject_zh": "初中化学",
+      "category": "STEM",
+      "correct": 20,
+      "total": 20,
+      "accuracy": 1.0
+    },
+    {
+      "subject": "middle_school_geography",
+      "subject_zh": "初中地理",
+      "category": "Social Science",
+      "correct": 11,
+      "total": 12,
+      "accuracy": 0.9166666666666666
+    },
+    {
+      "subject": "middle_school_history",
+      "subject_zh": "初中历史",
+      "category": "Humanities",
+      "correct": 20,
+      "total": 22,
+      "accuracy": 0.9090909090909091
+    },
+    {
+      "subject": "middle_school_mathematics",
+      "subject_zh": "初中数学",
+      "category": "STEM",
+      "correct": 15,
+      "total": 19,
+      "accuracy": 0.7894736842105263
+    },
+    {
+      "subject": "middle_school_physics",
+      "subject_zh": "初中物理",
+      "category": "STEM",
+      "correct": 18,
+      "total": 19,
+      "accuracy": 0.9473684210526315
+    },
+    {
+      "subject": "middle_school_politics",
+      "subject_zh": "初中政治",
+      "category": "Social Science",
+      "correct": 20,
+      "total": 21,
+      "accuracy": 0.9523809523809523
+    },
+    {
+      "subject": "modern_chinese_history",
+      "subject_zh": "近代史纲要",
+      "category": "Humanities",
+      "correct": 20,
+      "total": 23,
+      "accuracy": 0.8695652173913043
+    },
+    {
+      "subject": "operating_system",
+      "subject_zh": "操作系统",
+      "category": "STEM",
+      "correct": 15,
+      "total": 19,
+      "accuracy": 0.7894736842105263
+    },
+    {
+      "subject": "physician",
+      "subject_zh": "医师资格",
+      "category": "Other",
+      "correct": 39,
+      "total": 49,
+      "accuracy": 0.7959183673469388
+    },
+    {
+      "subject": "plant_protection",
+      "subject_zh": "植物保护",
+      "category": "Other",
+      "correct": 17,
+      "total": 22,
+      "accuracy": 0.7727272727272727
+    },
+    {
+      "subject": "probability_and_statistics",
+      "subject_zh": "概率统计",
+      "category": "STEM",
+      "correct": 10,
+      "total": 18,
+      "accuracy": 0.5555555555555556
+    },
+    {
+      "subject": "professional_tour_guide",
+      "subject_zh": "导游资格",
+      "category": "Humanities",
+      "correct": 26,
+      "total": 29,
+      "accuracy": 0.896551724137931
+    },
+    {
+      "subject": "sports_science",
+      "subject_zh": "体育学",
+      "category": "Other",
+      "correct": 16,
+      "total": 19,
+      "accuracy": 0.8421052631578947
+    },
+    {
+      "subject": "tax_accountant",
+      "subject_zh": "税务师",
+      "category": "Other",
+      "correct": 33,
+      "total": 49,
+      "accuracy": 0.673469387755102
+    },
+    {
+      "subject": "teacher_qualification",
+      "subject_zh": "教师资格",
+      "category": "Social Science",
+      "correct": 40,
+      "total": 44,
+      "accuracy": 0.9090909090909091
+    },
+    {
+      "subject": "urban_and_rural_planner",
+      "subject_zh": "注册城乡规划师",
+      "category": "Other",
+      "correct": 34,
+      "total": 46,
+      "accuracy": 0.7391304347826086
+    },
+    {
+      "subject": "veterinary_medicine",
+      "subject_zh": "兽医学",
+      "category": "STEM",
+      "correct": 19,
+      "total": 23,
+      "accuracy": 0.8260869565217391
+    }
+  ],
+  "raw_result": "/media/hd1/wangpan/agent-demo/benchmarks/ceval/results/__var__tmp__wangpan-local-llm__models__Qwen3-8B/results_2026-10-12T18-58-02.248287.json",
+  "all_predictions_audited": true,
+  "dataset_revision": "617524a00b307ff6f9933702f724131fe12ca7ce",
+  "model_revision": "b968826d9c46dd6066d109eabc6255188de91218"
+}

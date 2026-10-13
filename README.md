@@ -32,6 +32,10 @@ python -m myagent --no_compose # 不启用上下文压缩（不裁剪 tool 输�
 
 REPL 内建命令：`/exit`、`/quit`。
 
+## 本地模型与评测
+
+本服务器已配置 Conda 环境 `llm` 和 Qwen3-8B 本地推理，并完成 C-Eval、RGB 中文和 MultiHop-RAG 基线评测。环境说明、运行脚本与完整逐题结果见 [benchmarks/README.md](benchmarks/README.md)。
+
 ## 模块清单
 
 `myagent/` 共 10 个 Python 文件（约 1350 行），分层如下：

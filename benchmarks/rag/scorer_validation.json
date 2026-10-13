@@ -1,0 +1,15 @@
+{
+  "status": "PASS",
+  "rgb_contexts_checked": 600,
+  "retrieval_queries_checked": 2255,
+  "upstream_retrieval_metrics": {
+    "Hits@10": 0.870509977827051,
+    "Hits@4": 0.7334811529933482,
+    "MAP@10": 0.29446144077241626,
+    "MRR@10": 0.5819008904374754
+  },
+  "actual_rgb_predictions_checked": 600,
+  "actual_multihop_predictions_checked": 2556,
+  "official_multihop_word_overlap_score": 0.5950704225352113,
+  "csv_rows_checked": 3156
+}
