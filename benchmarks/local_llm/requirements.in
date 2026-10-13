@@ -1,0 +1,14 @@
+# Install the CUDA wheel first from the official PyTorch index:
+# python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu118
+torch==2.7.1+cu118
+transformers
+accelerate
+bitsandbytes
+huggingface-hub
+safetensors
+sentencepiece
+protobuf
+openai
+python-dotenv
+lm_eval[hf]==0.4.13
+rank-bm25==0.2.2

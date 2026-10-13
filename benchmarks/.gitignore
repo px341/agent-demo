@@ -1,0 +1,13 @@
+# Downloaded datasets, derived contexts and resumable inference checkpoints.
+rag/data/
+rag/cases.jsonl
+rag/retrieval.jsonl
+rag/outputs/
+
+# C-Eval task/config files are regenerated from pinned local data by prepare.py.
+ceval/tasks/
+ceval/run.yaml
+ceval/results/
+
+# Local execution logs.
+*.log
