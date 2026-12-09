@@ -55,6 +55,7 @@ class LLMResponse:
     text: str
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    prompt_tokens: int | None = None
 
 
 class ToolExecutor(Protocol):
@@ -123,11 +124,21 @@ class ContextComposer(Protocol):
         system_prompt: str,
         history: list[Message],
         user_input: str,
+        *,
+        tools: list[dict[str, Any]] | None = None,
     ) -> list[Message]: ...
 
     def recompress(
-        self, messages: list[Message], user_input: str | None = None
+        self,
+        messages: list[Message],
+        user_input: str | None = None,
+        *,
+        tools: list[dict[str, Any]] | None = None,
     ) -> list[Message]: ...
+
+    def record_usage(
+        self, prompt_tokens: int | None, message_count: int
+    ) -> None: ...
 
 
 class ApprovalGate(Protocol):
@@ -249,5 +260,9 @@ class AgentResponse:
     #: 逐步轨迹。
     steps: list[StepRecord] = field(default_factory=list)
 
-    #: stop_reason=ERROR 时的异常信息。
+    #: 异常信息（ERROR / TOOL_ERROR 时填充）。
     error: str | None = None
+
+    #: 本次请求结束后的最新工作上下文历史（不含开头 system 消息）；
+    #: 供 REPL 写回会话历史，避免已压缩上下文在下一轮被原始历史覆盖。
+    messages: list[Message] | None = None

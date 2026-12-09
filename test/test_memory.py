@@ -603,7 +603,7 @@ class AgentLoopMemoryTest(unittest.TestCase):
         system = llm.calls[0][0].content
         self.assertNotIn("跨会话记忆", system)
 
-    def test_memory_block_prepended_before_environment(self):
+    def test_memory_block_ordered_after_static_rules_before_environment(self):
         (self.tmp / "memories").mkdir(parents=True, exist_ok=True)
         (self.tmp / "memories" / "summary.md").write_text("记忆内容", encoding="utf-8")
         mgr = make_manager(self.tmp)
@@ -611,9 +611,17 @@ class AgentLoopMemoryTest(unittest.TestCase):
         loop = self._loop_with_memory(llm, mgr)
         loop.run(AgentRequest(user_input="hi"))
         system = llm.calls[0][0].content
-        # 记忆段置顶，环境段紧随其后。
-        self.assertTrue(system.startswith("## 跨会话记忆"))
+        # KV Cache 友好顺序：静态规则置顶 → 跨会话记忆 → 环境快照。
+        self.assertIn("## 跨会话记忆", system)
         self.assertIn("工作环境与角色", system)
+        self.assertLess(
+            system.index("## 二、工具使用方式"),
+            system.index("## 跨会话记忆"),
+        )
+        self.assertLess(
+            system.index("## 跨会话记忆"),
+            system.index("# 工作环境与角色"),
+        )
 
     def test_empty_memory_block_not_injected(self):
         # 有 memory 但 summary.md 为空 → 不注入记忆段（环境段正常）。

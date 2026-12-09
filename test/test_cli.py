@@ -156,6 +156,33 @@ class CliReplTest(unittest.TestCase):
         self.assertIsNone(history[1].tool_call_id)
         self.assertEqual(history[1].tool_calls, [])
 
+    def test_compacted_response_messages_written_back_to_history(self):
+        # 当主循环返回已压缩的 response.messages 时，REPL 应直接写回该历史，
+        # 避免下一轮仍把未压缩的原始历史重新喂给 composer。
+        compacted = [
+            Message(role="user", content="[历史上下文摘要]\n\n精简记录"),
+            Message(role="user", content="第一轮"),
+            Message(role="assistant", content="第一轮回复"),
+        ]
+        resp1 = AgentResponse(
+            final_answer="第一轮回复",
+            stop_reason=StopReason.FINAL_ANSWER,
+            turns_used=1,
+            tool_calls=0,
+            steps=[StepRecord(turn=1, raw_output="第一轮回复", final_answer="第一轮回复")],
+            messages=compacted,
+        )
+        loop = FakeLoop([resp1, final_response("第二轮回复")])
+        with mock.patch("builtins.input", side_effect=["第一轮", "第二轮", "/exit"]):
+            code = _repl(loop)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(loop.requests), 2)
+        next_history = loop.requests[1].messages
+        self.assertEqual(
+            [(m.role, m.content) for m in next_history],
+            [(m.role, m.content) for m in compacted],
+        )
+
     def test_print_response_exit_codes(self):
         self.assertEqual(_print_response(final_response("好")), 0)
         self.assertEqual(

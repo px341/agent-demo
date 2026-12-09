@@ -132,13 +132,23 @@ class AgentLoop:
         self.approval_gate = approval_gate
         self.cwd = Path(agent_params.cwd).resolve()
         self.system_prompt = self._load_system_prompt()
+        # 会话内冻结的系统提示缓存（KV Prefix Cache 友好：避免跨轮改写 messages[0]）。
+        self._cached_context_prompt: str | None = None
 
     def _build_context_prompt(self) -> str:
-        """拼接本次请求的系统提示：跨会话记忆 + 动态环境 prompt + 静态工具 prompt。
+        """拼接并缓存本次会话的系统提示（严格按最静态 → 较静态顺序保护 KV Cache）。
 
-        每次 run 重新生成，保证 workspace tree 反映最新工作区状态。
-        记忆段仅在注入 MemoryStore 且聚合摘要非空时前置。
+        顺序：
+        1. 静态工具/规则 prompt（tools_system_prompt.md，跨会话完全不变，置顶）；
+        2. 跨会话记忆（## 跨会话记忆，会话启动时定型）；
+        3. 会话启动环境快照（cwd / os / python / 初始 git 与目录树，日期到天）。
+
+        同一 AgentLoop 会话内冻结缓存，避免后续 REPL 轮次改写 messages[0]
+        导致整段历史 KV Prefix Cache 失效。
         """
+        if self._cached_context_prompt is not None:
+            return self._cached_context_prompt
+
         memory_block = ""
         if self.memory is not None:
             memory_block = self.memory.context_block()
@@ -147,14 +157,13 @@ class AgentLoop:
             self.agent_params.prompt_dir,
             self.cwd,
         )
-        parts = []
+        parts = [self.system_prompt]
         if memory_block:
             parts.append(memory_block)
         if environment:
             parts.append(environment)
-        if not parts:
-            return self.system_prompt
-        return "\n\n".join(parts) + "\n\n" + self.system_prompt
+        self._cached_context_prompt = "\n\n".join(parts)
+        return self._cached_context_prompt
 
     def _load_system_prompt(self) -> str:
         """从 prompt_dir 加载系统提示词；文件缺失时回退默认提示词。"""
@@ -185,12 +194,13 @@ class AgentLoop:
         max_turns = max(1, max_turns)
 
         # 本次请求的消息上下文：系统提示（环境 + 工具） + 会话历史 + 当前请求。
-        # 不修改调用方传入的历史；注入 composer 时由它按预算压缩三部分，
+        # 不修改调用方传入的历史；注入 composer 时由它按预算与水位线处理，
         # 未注入则原样拼接。
         system = self._build_context_prompt()
+        openai_tools = to_openai_tools()
         if self.composer is not None:
-            messages = self.composer.compose(
-                system, list(request.messages or []), request.user_input
+            messages = self._compose_messages(
+                system, list(request.messages or []), request.user_input, openai_tools
             )
         else:
             messages = [Message(role="system", content=system)]
@@ -203,15 +213,15 @@ class AgentLoop:
 
         for turn in range(1, max_turns + 1):
             # 每轮发给 LLM 前压缩当前消息列表：tool 结果是轮内 append 进来的，
-            # 若不每轮压缩，单条 tool 输出与总量限制会被绕过。
+            # 需触发入列一次性裁剪与 75% 水位线检查。
             if self.composer is not None:
-                messages = self.composer.recompress(
-                    messages, request.user_input
+                messages = self._recompress_messages(
+                    messages, request.user_input, openai_tools
                 )
             try:
                 result: LLMResponse = self.llm.complete(
                     messages,
-                    tools=to_openai_tools(),
+                    tools=openai_tools,
                     max_new_tokens=self.agent_params.max_output_tokens,
                 )
             except Exception as exc:
@@ -222,24 +232,31 @@ class AgentLoop:
                     tool_calls=tool_calls,
                     steps=steps,
                     error=str(exc),
+                    messages=list(messages[1:]),
                 )
+
+            if self.composer is not None and result.prompt_tokens is not None:
+                record_usage = getattr(self.composer, "record_usage", None)
+                if callable(record_usage):
+                    record_usage(result.prompt_tokens, len(messages))
 
             if not result.tool_calls:
                 # 无工具调用 = 本轮即最终答案。
-                steps.append(
-                    StepRecord(
-                        turn=turn,
-                        raw_output=result.text,
-                        final_answer=result.text,
-                        assistant_metadata=result.metadata,
-                    )
+                final_step = StepRecord(
+                    turn=turn,
+                    raw_output=result.text,
+                    final_answer=result.text,
+                    assistant_metadata=result.metadata,
                 )
+                steps.append(final_step)
+                messages.extend(step_to_messages(final_step))
                 return AgentResponse(
                     final_answer=result.text,
                     stop_reason=StopReason.FINAL_ANSWER,
                     turns_used=turn,
                     tool_calls=tool_calls,
                     steps=steps,
+                    messages=list(messages[1:]),
                 )
 
             # 工具轮：并行执行全部调用（审批用批量闸门）。
@@ -282,6 +299,7 @@ class AgentLoop:
                     tool_calls=tool_calls,
                     steps=steps,
                     error=fatal,
+                    messages=list(messages[1:]),
                 )
 
         # 循环自然结束 = 达到轮数上限。
@@ -291,7 +309,37 @@ class AgentLoop:
             turns_used=max_turns,
             tool_calls=tool_calls,
             steps=steps,
+            messages=list(messages[1:]),
         )
+
+    def _compose_messages(
+        self,
+        system: str,
+        history: list[Message],
+        user_input: str,
+        openai_tools: list[dict],
+    ) -> list[Message]:
+        assert self.composer is not None
+        try:
+            return self.composer.compose(
+                system, history, user_input, tools=openai_tools
+            )
+        except TypeError:
+            return self.composer.compose(system, history, user_input)
+
+    def _recompress_messages(
+        self,
+        messages: list[Message],
+        user_input: str,
+        openai_tools: list[dict],
+    ) -> list[Message]:
+        assert self.composer is not None
+        try:
+            return self.composer.recompress(
+                messages, user_input, tools=openai_tools
+            )
+        except TypeError:
+            return self.composer.recompress(messages, user_input)
 
     def _execute_tool_batch(
         self, calls: list[tuple[str, dict]]

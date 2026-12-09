@@ -16,6 +16,6 @@
 """
 from __future__ import annotations
 
-from .composer import ContextComposer
+from .composer import SUMMARY_PREFIX, ContextComposer
 
-__all__ = ["ContextComposer"]
+__all__ = ["ContextComposer", "SUMMARY_PREFIX"]

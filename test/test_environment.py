@@ -144,15 +144,18 @@ class AgentLoopEnvTest(unittest.TestCase):
         self.assertIn("myagent/", system.content)
         # 文件树不含 .venv 目录（忽略列表仅出现在说明文字中，目录带 / 后缀）。
         self.assertNotIn(".venv/", system.content)
-        # 工具 prompt 拼接在环境 prompt 之后；工具列表由 function calling
-        # 协议提供（不再嵌进 prompt）。
+        # 静态工具 prompt 置顶，环境快照在后（KV Prefix Cache 友好顺序）。
         self.assertIn("## 五、规则", system.content)
         self.assertIn("## 二、工具使用方式", system.content)
+        self.assertLess(
+            system.content.index("## 五、规则"),
+            system.content.index("# 工作环境与角色"),
+        )
         self.assertNotIn("{tool_list}", system.content)
         self.assertNotIn("### delete_dir", system.content)
 
-    def test_environment_regenerated_each_run(self):
-        """每次 run 重新生成系统提示（时间戳逐次刷新，内容有效）。"""
+    def test_system_prompt_stable_across_runs_for_kv_cache(self):
+        """同一会话多次 run 的 system prompt 逐字节不变（保护 KV Prefix Cache）。"""
         llm = FakeLLM('{"action": "final", "answer": "好"}')
         loop = AgentLoop(AgentParams(), llm=llm)
         loop.run(AgentRequest(user_input="a"))
@@ -160,11 +163,9 @@ class AgentLoopEnvTest(unittest.TestCase):
 
         system_a = llm.calls[0][0].content
         system_b = llm.calls[1][0].content
-        # 每次都是新生成的实例：关键内容都在，时间戳可能因跨秒不同。
+        self.assertEqual(system_a, system_b)
         self.assertIn("工作目录（cwd）", system_a)
-        self.assertIn("工作目录（cwd）", system_b)
         self.assertIn("myagent/", system_a)
-        self.assertIn("myagent/", system_b)
 
 
 if __name__ == "__main__":

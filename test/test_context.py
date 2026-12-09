@@ -20,11 +20,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from myagent.agent_config import AgentParams, Message
 from myagent.agent_loop import AgentLoop
-from myagent.context import ContextComposer
+from myagent.context import SUMMARY_PREFIX, ContextComposer
 from myagent.context.tokens import (
     clip_head_tail,
+    clip_read_file_output,
     count_message_tokens,
     count_tokens,
+    count_tools_tokens,
     truncate_to_tokens,
 )
 from myagent.contracts import (
@@ -772,6 +774,291 @@ class InTurnComposeTest(unittest.TestCase):
         self.assertEqual(len(tool_msgs), 1)
         self.assertNotIn("已裁剪", tool_msgs[0].content)
         self.assertEqual(len(tool_msgs[0].content), 5000)
+
+
+class WatermarkSummarizeTrimTest(unittest.TestCase):
+    """双水位线（75% → ≤30%）Summarize+Trim、防抖、入列裁剪与状态写回。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    class _SummaryLLM:
+        def __init__(self, summary_text: str = "## 用户目标与约束\n- 保持进展", fail: bool = False):
+            self.summary_text = summary_text
+            self.fail = fail
+            self.calls: list[tuple[list[Message], int | None]] = []
+
+        def complete(self, messages, *, tools=None, max_new_tokens=None):
+            self.calls.append((list(messages), max_new_tokens))
+            if self.fail:
+                raise RuntimeError("summary llm failed")
+            return LLMResponse(text=self.summary_text)
+
+    def test_default_params_match_new_policy(self):
+        params = AgentParams()
+        self.assertEqual(params.max_tool_tokens, 2500)
+        self.assertEqual(params.compact_trigger_ratio, 0.75)
+        self.assertEqual(params.compact_target_ratio, 0.30)
+        self.assertIsNone(params.max_total_tool_tokens)
+        self.assertEqual(params.tool_token_limits["read_file"], 3500)
+        self.assertEqual(params.tool_token_limits["git_diff"], 3500)
+
+    def test_below_75_percent_does_not_summarize(self):
+        # 低于 75% 高水位 → 零改动直通，不调用摘要 LLM（保护 Prefix Cache）。
+        llm = self._SummaryLLM()
+        c = ContextComposer(
+            max_input_tokens=2000,
+            max_output_tokens=200,  # input_budget = 1800, 75% = 1350
+            max_tool_tokens=2500,
+            llm=llm,
+            compact_trigger_ratio=0.75,
+            compact_target_ratio=0.30,
+        )
+        hist = [
+            Message(role="user", content="问题一" + "A" * 200),
+            Message(role="assistant", content="回答一" + "B" * 200),
+        ]
+        out = c.compose("system", hist, "当前问题")
+        self.assertEqual(len(llm.calls), 0)
+        self.assertEqual(c.compaction_count, 0)
+        self.assertEqual(len(out), 4)
+
+    def test_at_75_percent_summarizes_below_30_and_waits_until_next_75(self):
+        # 触达 75% → Summarize+Trim 压到 ≤30%，保护当前 user_input 与最近完整单元；
+        # 压缩后写回继续追加，在下次到达 75% 前绝不重复摘要。
+        llm = self._SummaryLLM(
+            "## 用户目标与约束\n- 重构上下文\n## 当前进度与已做变更\n- 已完成早期步骤"
+        )
+        c = ContextComposer(
+            max_input_tokens=2000,
+            max_output_tokens=200,  # input_budget = 1800, 75% = 1350, 30% = 540
+            max_tool_tokens=2500,
+            llm=llm,
+            compact_trigger_ratio=0.75,
+            compact_target_ratio=0.30,
+            keep_recent_groups=3,
+            recent_budget_ratio=0.15,
+            summary_max_tokens=300,
+        )
+        hist: list[Message] = []
+        for i in range(6):
+            hist.append(Message(role="user", content=f"历史问题{i}：" + "甲" * 120))
+            hist.append(Message(role="assistant", content=f"历史回答{i}：" + "乙" * 120))
+        a_recent, r_recent = tool_pair("recent", "近期工具结果")
+        hist.extend([a_recent, r_recent])
+
+        out = c.compose("system", hist, "当前重要输入")
+        self.assertEqual(len(llm.calls), 1)
+        self.assertEqual(c.compaction_count, 1)
+        # 摘要消息存在，当前用户输入完整保留，且压到 30%（540 token）以下。
+        self.assertTrue(any(SUMMARY_PREFIX in (m.content or "") for m in out))
+        self.assertEqual(out[-1].role, "user")
+        self.assertEqual(out[-1].content, "当前重要输入")
+        total = sum(count_message_tokens(m) for m in out)
+        self.assertLessEqual(total, int(1800 * 0.30))
+        # 配对完整：无孤儿 tool。
+        for i, m in enumerate(out):
+            if m.role == "tool":
+                self.assertTrue(
+                    any(mm.role == "assistant" and mm.tool_calls for mm in out[:i])
+                )
+
+        # 写回后的下一轮（低于 75%）→ 绝不再触发摘要。
+        next_history = out[1:] + [Message(role="assistant", content="好的，已收到")]
+        out2 = c.compose("system", next_history, "继续下一步")
+        self.assertEqual(len(llm.calls), 1)
+        self.assertEqual(c.compaction_count, 1)
+        self.assertEqual(out2[-1].content, "继续下一步")
+
+        # 继续累积到再次超过 75% → 第二次触发增量合并（输入包含旧摘要）。
+        grown = out2[1:]
+        for i in range(6):
+            grown.append(Message(role="user", content=f"第二阶段问题{i}：" + "丙" * 140))
+            grown.append(Message(role="assistant", content=f"第二阶段回答{i}：" + "丁" * 140))
+        out3 = c.compose("system", grown, "第三阶段输入")
+        self.assertEqual(len(llm.calls), 2)
+        self.assertEqual(c.compaction_count, 2)
+        second_transcript = llm.calls[1][0][1].content
+        self.assertIn(SUMMARY_PREFIX, second_transcript)
+        self.assertEqual(out3[-1].content, "第三阶段输入")
+
+    def test_debounce_prevents_repeated_compaction_when_30_unreachable(self):
+        # 当固定开销（如大 system + 大 user_input）本身 > 30% 时，防抖水位抬高，
+        # 下一轮小增量不会立刻二次摘要。
+        llm = self._SummaryLLM("精简摘要")
+        c = ContextComposer(
+            max_input_tokens=2000,
+            max_output_tokens=200,  # input_budget = 1800
+            llm=llm,
+            compact_trigger_ratio=0.75,
+            compact_target_ratio=0.30,
+        )
+        big_user = "核心大需求" + "需" * 450  # 自身占 > 40%
+        hist = [
+            Message(role="user", content="早期" + "早" * 500),
+            Message(role="assistant", content="早期回复" + "回" * 500),
+        ]
+        out1 = c.compose("system", hist, big_user)
+        self.assertEqual(len(llm.calls), 1)
+        # 下一轮仅追加很短消息，不应立即重触摘要。
+        out2 = c.recompress(out1 + [Message(role="assistant", content="明白")], big_user)
+        self.assertEqual(len(llm.calls), 1)
+        self.assertEqual(out2[-1].content, "明白")
+
+    def test_summary_failure_falls_back_gracefully(self):
+        # 摘要 LLM 失败且未超硬预算 → 保留原样不误删；超硬预算 → 降级 Trim 兜底。
+        llm = self._SummaryLLM(fail=True)
+        c = ContextComposer(
+            max_input_tokens=1000,
+            max_output_tokens=100,  # input_budget = 900, 75% = 675
+            llm=llm,
+            compact_trigger_ratio=0.75,
+            compact_target_ratio=0.30,
+        )
+        # 约 750 token（在 75%~100% 之间）：摘要失败后不误删。
+        mid_hist = [
+            Message(role="user", content="甲" * 200),
+            Message(role="assistant", content="乙" * 200),
+        ]
+        out_mid = c.compose("s", mid_hist, "当前")
+        self.assertEqual(len(out_mid), 4)
+
+        # 远超 100% 硬预算：摘要失败后走硬 Trim 兜底并落在 900 以内。
+        huge_hist = [Message(role="user", content=f"q{i}" + "中" * 80) for i in range(30)]
+        out_huge = c.compose("s", huge_hist, "当前")
+        self.assertLessEqual(sum(count_message_tokens(m) for m in out_huge), 900)
+        self.assertEqual(out_huge[-1].content, "当前")
+
+    def test_tool_limit_per_tool_and_overflow_file_and_read_file_line_hint(self):
+        # 普通工具用 max_tool_tokens=200；read_file 覆写为 350 且给出省略行号提示；
+        # 超限输出原文自动落盘到 overflow_dir，并标 clipped=True 避免二次改动。
+        overflow_dir = Path(self.tmp.name) / ".storage" / "tool_outputs"
+        c = ContextComposer(
+            max_input_tokens=20000,
+            max_output_tokens=1000,
+            max_tool_tokens=120,
+            tool_token_limits={"read_file": 220},
+            overflow_dir=overflow_dir,
+        )
+        shell_a = Message(
+            role="assistant",
+            content="",
+            tool_calls=[
+                {
+                    "id": "call_sh",
+                    "type": "function",
+                    "function": {"name": "run_shell", "arguments": '{"command": "pytest"}'},
+                }
+            ],
+        )
+        shell_r = Message(
+            role="tool",
+            content="START_LOG\n" + ("middle line content\n" * 400) + "FINAL_ERROR_TAIL",
+            tool_call_id="call_sh",
+        )
+        read_lines = "\n".join(f"line_{i:03d} = {i}  # padding content here" for i in range(1, 201))
+        read_a, read_r = tool_pair(
+            "rf",
+            f"myagent/demo.py（第 1-200 行，共 200 行）：\n{read_lines}",
+        )
+        out = c.compose("s", [shell_a, shell_r, read_a, read_r], "检查输出")
+        tools_out = {m.tool_call_id: m for m in out if m.role == "tool"}
+
+        # shell 按 3:7 裁剪，保留尾部错误且落盘可查。
+        sh_msg = tools_out["call_sh"]
+        self.assertTrue(sh_msg.metadata.get("clipped"))
+        self.assertIn("FINAL_ERROR_TAIL", sh_msg.content)
+        self.assertIn("完整输出已保存至", sh_msg.content)
+        self.assertTrue(Path(sh_msg.metadata["overflow_path"]).is_file())
+        self.assertLessEqual(count_tokens(sh_msg.content), 120)
+
+        # read_file 按行裁剪并带行号区间提示。
+        rf_msg = tools_out["call_rf"]
+        self.assertTrue(rf_msg.metadata.get("clipped"))
+        self.assertIn("已省略第", rf_msg.content)
+        self.assertIn("read_file(path='myagent/demo.py'", rf_msg.content)
+
+        # 再次 recompress 时已打标 clipped 的消息对象保持不变（保护 KV Cache）。
+        out2 = c.recompress(out, "检查输出")
+        tools_out2 = {m.tool_call_id: m for m in out2 if m.role == "tool"}
+        self.assertIs(tools_out2["call_sh"], sh_msg)
+        self.assertIs(tools_out2["call_rf"], rf_msg)
+
+    def test_clip_head_tail_default_3_7_keeps_more_tail(self):
+        head_part = "H " * 400
+        tail_part = "T " * 400
+        clipped = clip_head_tail(head_part + tail_part, 200)
+        self.assertLessEqual(count_tokens(clipped), 200)
+        self.assertGreater(clipped.count("T"), clipped.count("H"))
+
+    def test_record_usage_drives_75_percent_trigger(self):
+        llm = self._SummaryLLM("基于真实 usage 触发的摘要")
+        c = ContextComposer(
+            max_input_tokens=2000,
+            max_output_tokens=200,  # input_budget = 1800, 75% = 1350
+            llm=llm,
+            compact_trigger_ratio=0.75,
+            compact_target_ratio=0.30,
+        )
+        msgs = [
+            Message(role="system", content="s"),
+            Message(role="user", content="u1"),
+            Message(role="assistant", content="a1"),
+            Message(role="user", content="u2"),
+        ]
+        # 本地估算远低于 1350，但服务端上报 prompt_tokens=1400（>= 75%）。
+        c.record_usage(prompt_tokens=1400, message_count=len(msgs))
+        out = c.recompress(msgs, "u2")
+        self.assertEqual(len(llm.calls), 1)
+        self.assertTrue(any(SUMMARY_PREFIX in (m.content or "") for m in out))
+
+    def test_count_message_tokens_includes_reasoning_and_tools(self):
+        m_plain = Message(role="assistant", content="hi")
+        m_reason = Message(
+            role="assistant",
+            content="hi",
+            metadata={"reasoning_content": "很长的思考过程" * 30},
+        )
+        self.assertGreater(count_message_tokens(m_reason), count_message_tokens(m_plain))
+        self.assertGreater(
+            count_tools_tokens([{"type": "function", "function": {"name": "a"}}]), 0
+        )
+
+    def test_agent_loop_returns_compacted_messages_for_repl_writeback(self):
+        # 主循环在触发压缩后，通过 AgentResponse.messages 返回压缩后的上下文。
+        summary_llm = self._SummaryLLM("## 用户目标与约束\n- 压缩完成")
+
+        class _MainLLM:
+            def __init__(self):
+                self.calls = []
+
+            def complete(self, messages, *, tools=None, max_new_tokens=None):
+                self.calls.append(list(messages))
+                return LLMResponse(text="最终回复", prompt_tokens=1500)
+
+        main_llm = _MainLLM()
+        c = ContextComposer(
+            max_input_tokens=12000,
+            max_output_tokens=1000,  # input_budget = 11000, 75% = 8250
+            llm=summary_llm,
+            compact_trigger_ratio=0.75,
+            compact_target_ratio=0.30,
+        )
+        params = AgentParams(cwd=str(self.tmp.name), max_turns=3)
+        loop = AgentLoop(params, llm=main_llm, composer=c)
+        big_history = [
+            Message(role="user", content=f"历史{i}" + "文" * 1200)
+            for i in range(8)
+        ]
+        resp = loop.run(AgentRequest(user_input="当前任务", messages=big_history))
+        self.assertEqual(resp.stop_reason, StopReason.FINAL_ANSWER)
+        self.assertIsNotNone(resp.messages)
+        # 返回给 REPL 的工作历史已包含摘要与本轮最终回答，长度远小于原历史。
+        self.assertTrue(any(SUMMARY_PREFIX in (m.content or "") for m in resp.messages))
+        self.assertLess(len(resp.messages), len(big_history))
+        self.assertEqual(resp.messages[-1].role, "assistant")
+        self.assertEqual(resp.messages[-1].content, "最终回复")
 
 
 if __name__ == "__main__":

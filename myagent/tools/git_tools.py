@@ -18,8 +18,8 @@ from .registry import register_tool
 #: git 命令硬超时（真正杀掉子进程）。
 GIT_TIMEOUT = 30
 
-#: diff hunk 裁剪预算（token）。
-DIFF_BUDGET_TOKENS = 4000
+#: diff hunk 裁剪预算（token，与 ContextComposer 的 git_diff 上限对齐）。
+DIFF_BUDGET_TOKENS = 3500
 
 
 def _run_git(cwd: Path, args: list[str], input_text: str | None = None) -> str:
@@ -64,7 +64,7 @@ def git_status(args: dict, cwd: Path) -> str:
     parameters={
         "path": {"type": "string", "description": "只看指定文件的 diff（相对工作目录）"},
         "cached": {"type": "boolean", "default": False, "description": "查看暂存区（git diff --cached）"},
-        "max_tokens": {"type": "integer", "default": 4000, "description": "diff 裁剪预算（token）"},
+        "max_tokens": {"type": "integer", "default": 3500, "description": "diff 裁剪预算（token）"},
     },
 )
 def git_diff(args: dict, cwd: Path) -> str:

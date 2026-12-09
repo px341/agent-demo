@@ -64,8 +64,8 @@ def main() -> int:
         # 失败自动重试），产出跨会话 summary.md 供本轮注入。
         _sweep_memory(memory)
 
-    # 上下文压缩：--no_compose 禁用；否则按预算压缩输入上下文
-    # （system+memory / 本轮 session / 用户输入）。
+    # 上下文压缩：--no_compose 禁用；否则启用单条工具裁剪 + 75%/30% 双水位线
+    # Summarize+Trim 流水线（复用 LLM 客户端生成增量摘要，超限工具原文落盘至 .storage）。
     composer = None
     if not args.no_compose:
         composer = ContextComposer(
@@ -73,6 +73,15 @@ def main() -> int:
             max_output_tokens=agent_params.max_output_tokens,
             max_tool_tokens=agent_params.max_tool_tokens,
             max_total_tool_tokens=agent_params.max_total_tool_tokens,
+            tool_token_limits=agent_params.tool_token_limits,
+            llm=client,
+            prompts_dir=agent_params.prompt_dir,
+            overflow_dir=Path(agent_params.cwd) / ".storage" / "tool_outputs",
+            compact_trigger_ratio=agent_params.compact_trigger_ratio,
+            compact_target_ratio=agent_params.compact_target_ratio,
+            keep_recent_groups=agent_params.keep_recent_groups,
+            recent_budget_ratio=agent_params.recent_budget_ratio,
+            summary_max_tokens=agent_params.summary_max_tokens,
         )
 
     loop = AgentLoop(
@@ -137,12 +146,16 @@ def _repl(loop: AgentLoop, memory: MemoryManager | None = None) -> int:
             _archive_steps(memory, response)
         _print_response(response)
 
-        # 从响应轨迹重建消息（与主循环同一来源 step_to_messages），
-        # 供下一轮作为会话历史；超出上限时配对安全裁剪。
-        history.append(Message(role="user", content=user_input))
-        for step in response.steps:
-            history.extend(step_to_messages(step))
-        history = _trim_history(history)
+        # 写回最新工作上下文：优先使用主循环返回的已压缩 messages（确保 75%
+        # summarize+trim 结果持久化到下一轮，不再反复触发压缩）；未提供时退化
+        # 为按响应轨迹重建（兼容单测 FakeLoop）。
+        if response.messages is not None:
+            history = _trim_history(list(response.messages))
+        else:
+            history.append(Message(role="user", content=user_input))
+            for step in response.steps:
+                history.extend(step_to_messages(step))
+            history = _trim_history(history)
 
 
 def _archive_steps(memory: MemoryManager, response: AgentResponse) -> None:

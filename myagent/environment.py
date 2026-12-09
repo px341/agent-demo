@@ -103,13 +103,16 @@ def build_workspace_tree(
 
 
 def collect_environment_info(cwd: Path) -> dict[str, Any]:
-    """收集环境信息，键与模板占位符一一对应。"""
+    """收集环境信息，键与模板占位符一一对应。
+
+    日期仅保留到天（YYYY-MM-DD），避免秒级变化破坏 KV Prefix Cache。
+    """
     return {
         "cwd": str(cwd),
         "os": f"{platform.system()} {platform.release()}",
         "python_version": platform.python_version(),
         "git_repo": _git_info(cwd),
-        "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "now": datetime.now().strftime("%Y-%m-%d"),
         "max_depth": DEFAULT_MAX_DEPTH,
     }
 

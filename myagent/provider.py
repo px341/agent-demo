@@ -111,4 +111,14 @@ class OpenAICompatibleModelClient:
                 }
                 for call in message.tool_calls
             ]
-        return LLMResponse(text=text, tool_calls=tool_calls, metadata=metadata)
+        usage = getattr(response, "usage", None)
+        prompt_tokens = getattr(usage, "prompt_tokens", None) if usage is not None else None
+        if isinstance(prompt_tokens, bool) or not isinstance(prompt_tokens, int):
+            prompt_tokens = None
+
+        return LLMResponse(
+            text=text,
+            tool_calls=tool_calls,
+            metadata=metadata,
+            prompt_tokens=prompt_tokens,
+        )

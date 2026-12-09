@@ -34,6 +34,7 @@ class FakeCompletions:
         self.reasoning = reasoning
         self.via_model_extra = via_model_extra
         self.tool_calls = None
+        self.usage = None
         self.kwargs: dict | None = None
 
     def create(self, **kwargs):
@@ -50,7 +51,10 @@ class FakeCompletions:
                 msg.reasoning_content = self.reasoning
         if self.tool_calls is not None:
             msg.tool_calls = self.tool_calls
-        return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=msg)],
+            usage=self.usage,
+        )
 
 
 def make_client(
@@ -190,6 +194,13 @@ class ProviderCompleteTest(unittest.TestCase):
         self.assertEqual(len(resp.tool_calls), 1)
         self.assertEqual(resp.tool_calls[0]["id"], "call_abc")
         self.assertEqual(resp.tool_calls[0]["function"]["name"], "read_file")
+
+    def test_usage_prompt_tokens_extracted(self):
+        """response.usage.prompt_tokens 应提取进 LLMResponse.prompt_tokens。"""
+        client, fake = make_client("ok")
+        fake.usage = SimpleNamespace(prompt_tokens=4321, completion_tokens=50)
+        resp = client.complete([Message(role="user", content="hi")])
+        self.assertEqual(resp.prompt_tokens, 4321)
 
     def test_model_from_env_with_default(self):
         with mock.patch.dict("os.environ", {"DEEPSEEK_MODEL": "my-model"}):
