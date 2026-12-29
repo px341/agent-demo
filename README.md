@@ -111,7 +111,7 @@ python -m unittest discover -s test
 python -m unittest test.test_agent_loop test.test_provider test.test_swebench_low
 ```
 
-单元测试使用替身模拟模型，部分用例在临时目录执行 Git 和 Shell 命令。首次使用 tiktoken 可能需要下载分词表，离线环境可设置 `TIKTOKEN_CACHE_DIR` 指向已有缓存。真实接口测试 [smoke_real.py](test/smoke_real.py) 不在上述自动发现范围内。
+单元测试通过模拟客户端运行，无需 `.env.llm` 或 API 密钥。部分用例在临时目录执行 Git 和 Shell 命令。首次使用 tiktoken 可能需要下载分词表，离线环境可设置 `TIKTOKEN_CACHE_DIR` 指向已有缓存。真实接口测试 [smoke_real.py](test/smoke_real.py) 不在上述自动发现范围内。
 
 ## 评测与结果
 

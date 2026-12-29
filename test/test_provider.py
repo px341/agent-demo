@@ -62,9 +62,10 @@ def make_client(
     reasoning: str | None = None,
     via_model_extra: bool = False,
 ) -> tuple[OpenAICompatibleModelClient, FakeCompletions]:
-    client = OpenAICompatibleModelClient(AgentParams())
     fake = FakeCompletions(content, reasoning, via_model_extra)
-    client.client = SimpleNamespace(chat=SimpleNamespace(completions=fake))
+    sdk = SimpleNamespace(chat=SimpleNamespace(completions=fake))
+    with mock.patch("myagent.provider._get_client", return_value=sdk):
+        client = OpenAICompatibleModelClient(AgentParams())
     return client, fake
 
 
@@ -214,11 +215,11 @@ class ProviderCompleteTest(unittest.TestCase):
 
     def test_model_from_env_with_default(self):
         with mock.patch.dict("os.environ", {"DEEPSEEK_MODEL": "my-model"}):
-            client = OpenAICompatibleModelClient(AgentParams())
+            client, _ = make_client()
         self.assertEqual(client.model, "my-model")
 
         with mock.patch.dict("os.environ", {"DEEPSEEK_MODEL": ""}):
-            client = OpenAICompatibleModelClient(AgentParams())
+            client, _ = make_client()
         self.assertEqual(client.model, DEFAULT_MODEL)
 
 
