@@ -1,0 +1,37 @@
+diff --git a/sphinx/directives/other.py b/sphinx/directives/other.py
+index 19f7c0a..b7cb461 100644
+--- a/sphinx/directives/other.py
++++ b/sphinx/directives/other.py
+@@ -8,6 +8,7 @@ from docutils.parsers.rst import directives
+ from docutils.parsers.rst.directives.admonitions import BaseAdmonition
+ from docutils.parsers.rst.directives.misc import Class
+ from docutils.parsers.rst.directives.misc import Include as BaseInclude
++from docutils.statemachine import string2lines
+ 
+ from sphinx import addnodes
+ from sphinx.domains.changeset import VersionChange  # noqa: F401  # for compatibility
+@@ -376,7 +377,23 @@ class Include(BaseInclude, SphinxDirective):
+         rel_filename, filename = self.env.relfn2path(self.arguments[0])
+         self.arguments[0] = filename
+         self.env.note_included(filename)
+-        return super().run()
++
++        # Emit ``source-read`` for the included source just before docutils
++        # inserts it into the state machine (excluding its end marker lines).
++        insert_input = self.state_machine.insert_input
++
++        def insert_input_with_source_read(lines: list[str], source: str) -> None:
++            arg = ['\n'.join(lines[:-2])]
++            docname = self.env.path2doc(source) or source
++            self.env.events.emit('source-read', docname, arg)
++            new_lines = string2lines(arg[0])
++            insert_input(new_lines + list(lines[-2:]), source)
++
++        self.state_machine.insert_input = insert_input_with_source_read
++        try:
++            return super().run()
++        finally:
++            del self.state_machine.insert_input
+ 
+ 
+ def setup(app: Sphinx) -> dict[str, Any]:

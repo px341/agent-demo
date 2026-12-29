@@ -1,0 +1,42 @@
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 1f4c982..4fdca20 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -1724,10 +1724,14 @@ class ClassDocumenter(DocstringSignatureMixin, ModuleLevelDocumenter):  # type:
+     def add_content(self, more_content: Optional[StringList], no_docstring: bool = False
+                     ) -> None:
+         if self.doc_as_attr:
+-            try:
+-                more_content = StringList([_('alias of %s') % restify(self.object)], source='')
+-            except AttributeError:
+-                pass  # Invalid class object is passed.
++            key = ('.'.join(self.objpath[:-1]), self.objpath[-1])
++            has_attr_doc = (self.analyzer and
++                            bool(self.analyzer.find_attr_docs().get(key)))
++            if not has_attr_doc:
++                try:
++                    more_content = StringList([_('alias of %s') % restify(self.object)], source='')
++                except AttributeError:
++                    pass  # Invalid class object is passed.
+ 
+         super().add_content(more_content)
+ 
+@@ -1798,8 +1802,16 @@ class GenericAliasMixin(DataDocumenterMixinBase):
+ 
+     def update_content(self, more_content: StringList) -> None:
+         if inspect.isgenericalias(self.object):
+-            more_content.append(_('alias of %s') % restify(self.object), '')
+-            more_content.append('', '')
++            attr_doc = None
++            try:
++                analyzer = ModuleAnalyzer.for_module(self.modname)
++                key = ('.'.join(self.objpath[:-1]), self.objpath[-1])
++                attr_doc = analyzer.find_attr_docs().get(key)
++            except PycodeError:
++                pass
++            if not (attr_doc and ''.join(attr_doc).strip()):
++                more_content.append(_('alias of %s') % restify(self.object), '')
++                more_content.append('', '')
+ 
+         super().update_content(more_content)
+ 

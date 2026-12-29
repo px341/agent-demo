@@ -1,0 +1,295 @@
+{
+  "experiment": "verified-mini-low-fixes-20261229-2319",
+  "mini_revision": "b316c349947c29963fce3f4a65967c9807a4b673",
+  "dataset_sha256": "bcf7db07f276dc1cc437ae9556c85e02e3acb1c49f66021b63fad6d006f2f8a7",
+  "scoring_sha256": "b25f1c3b6cfeaf27d17d4a5811a52deaac149d3e7e3feb549b00af7b886efc0d",
+  "model": "kimi-k3.2-flash-eco",
+  "reasoning_effort": "low",
+  "attempt_limit_per_task": 30,
+  "total_attempts": 15,
+  "total_model_calls": 383,
+  "resolved": 5,
+  "attempts": {
+    "django__django-12325": [
+      {
+        "run": "low-django__django-12325-01",
+        "resolved": false,
+        "f2p": "0/2",
+        "p2p": "201/201",
+        "turns": 10,
+        "review_turns": [
+          8
+        ],
+        "model_calls": 10,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 140424,
+        "completion_tokens": 2406,
+        "snapshot": "v1",
+        "manifest_sha256": "7c0af3a3a67beabd3a389c09b2eb42671036377e908fbc19283b56486f124cf8",
+        "patch_sha256": "c06d4bc6440cbebc626a7b5043e05049182d62de87cf419e921c15fd2fab8b6a",
+        "report_sha256": "252479c1645803871d640cb389dad5aa2cf364ab9a45d3fbcbfcaf19f9f2554b"
+      },
+      {
+        "run": "low-django__django-12325-02",
+        "resolved": true,
+        "f2p": "2/2",
+        "p2p": "201/201",
+        "turns": 39,
+        "review_turns": [
+          26
+        ],
+        "model_calls": 39,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 775437,
+        "completion_tokens": 11106,
+        "snapshot": "v2",
+        "manifest_sha256": "dd6fcab2f125c86807df7885a99c20df34425f43c8b35a7603748168e127884e",
+        "patch_sha256": "74dfc074d78a4f58114b7ae2c67dcb13b9f62ba2cb33e23662175c368e3da3e0",
+        "report_sha256": "885fe6cc056a174b6991a3aa038f774192c15d5d1a689381e67a67f5f8f89468"
+      }
+    ],
+    "sphinx-doc__sphinx-11510": [
+      {
+        "run": "low-sphinx-doc__sphinx-11510-01",
+        "resolved": false,
+        "f2p": "1/2",
+        "p2p": "7/7",
+        "turns": 21,
+        "review_turns": [
+          18
+        ],
+        "model_calls": 21,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 320543,
+        "completion_tokens": 6422,
+        "snapshot": "v1",
+        "manifest_sha256": "7c0af3a3a67beabd3a389c09b2eb42671036377e908fbc19283b56486f124cf8",
+        "patch_sha256": "427e791c0468cceb2b51e2df04e0c40aa5eaad9c22bd72e9191918ca54b8ea18",
+        "report_sha256": "c01cf263f49c53265bb2283496c6e2db6c44b18abbc4a7c5e0d70fa100534f2f"
+      },
+      {
+        "run": "low-sphinx-doc__sphinx-11510-02",
+        "resolved": false,
+        "f2p": "1/2",
+        "p2p": "7/7",
+        "turns": 16,
+        "review_turns": [
+          11
+        ],
+        "model_calls": 16,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 270923,
+        "completion_tokens": 6688,
+        "snapshot": "v3",
+        "manifest_sha256": "ab24f8524b457f4191c15310e3b6a93f6df27c29b09b963152956d87e4930363",
+        "patch_sha256": "fc1d14715a2956638fd74e2992e568041db07a05000aae99ee464a954c6068a8",
+        "report_sha256": "c01cf263f49c53265bb2283496c6e2db6c44b18abbc4a7c5e0d70fa100534f2f"
+      },
+      {
+        "run": "low-sphinx-doc__sphinx-11510-03",
+        "resolved": false,
+        "f2p": null,
+        "p2p": null,
+        "failure": "no_tests_collected",
+        "turns": 24,
+        "review_turns": [
+          21
+        ],
+        "model_calls": 24,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 517649,
+        "completion_tokens": 11274,
+        "snapshot": "snapshot-cz2hdfuq/code",
+        "manifest_sha256": "72d62cdb4a6b82b6cc7debfb9a031aec42b667d38324d9c13961036f8fb9e82a",
+        "patch_sha256": "90d3a9181fb9b38472a6f03973d21371ae677b6cf8c23de5b7478ea20e5b70ab",
+        "report_sha256": "1d0a2a215689d2389fd7c9cf6e19fcd7bf589044ff6735f9561c98988a7f484f"
+      },
+      {
+        "run": "low-sphinx-doc__sphinx-11510-04",
+        "resolved": true,
+        "f2p": "2/2",
+        "p2p": "7/7",
+        "turns": 11,
+        "review_turns": [
+          8
+        ],
+        "model_calls": 11,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 181608,
+        "completion_tokens": 3772,
+        "snapshot": "snapshot-41man_qa/code",
+        "manifest_sha256": "f9acb0c7cd7f8eefafcd328fe55c84695cbcdd259f0129df7d7e83109d522308",
+        "patch_sha256": "b0987a0e1da25a9b9746d76af0b866f9bca40372aed7d82e6c69f3277e410646",
+        "report_sha256": "98936fe62dcd6dc5182ca8c036bf9183ac1808f298acd2a9e0dacd654599ed41"
+      }
+    ],
+    "sphinx-doc__sphinx-7590": [
+      {
+        "run": "low-sphinx-doc__sphinx-7590-01",
+        "resolved": false,
+        "f2p": "0/1",
+        "p2p": "24/24",
+        "turns": 32,
+        "review_turns": [
+          28
+        ],
+        "model_calls": 32,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 554477,
+        "completion_tokens": 7624,
+        "snapshot": "v1",
+        "manifest_sha256": "7c0af3a3a67beabd3a389c09b2eb42671036377e908fbc19283b56486f124cf8",
+        "patch_sha256": "32287848152550f99a5d0b1d19748960ecf68feba08b9ef94faba6b78eedaff2",
+        "report_sha256": "90974d1ba7e3e668af0efa4b2a6a2bdc6ac957d797fe997289d7ad2ee676a741"
+      },
+      {
+        "run": "low-sphinx-doc__sphinx-7590-02",
+        "resolved": false,
+        "f2p": "0/1",
+        "p2p": "24/24",
+        "turns": 38,
+        "review_turns": [
+          34
+        ],
+        "model_calls": 38,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 1019852,
+        "completion_tokens": 19333,
+        "snapshot": "snapshot-dl4mxe2j/code",
+        "manifest_sha256": "728024f3e97e4bcb20e0ab25de9e9590b68a2e76a455b290a746908a29ff7c39",
+        "patch_sha256": "fa6f649fea3ae797d3b55fcec45a28d30168c8e89253ba02f608c846baff4662",
+        "report_sha256": "90974d1ba7e3e668af0efa4b2a6a2bdc6ac957d797fe997289d7ad2ee676a741"
+      },
+      {
+        "run": "low-sphinx-doc__sphinx-7590-03",
+        "resolved": true,
+        "f2p": "1/1",
+        "p2p": "24/24",
+        "turns": 19,
+        "review_turns": [
+          11
+        ],
+        "model_calls": 19,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 469604,
+        "completion_tokens": 6563,
+        "snapshot": "snapshot-ure8lon4/code",
+        "manifest_sha256": "f9acb0c7cd7f8eefafcd328fe55c84695cbcdd259f0129df7d7e83109d522308",
+        "patch_sha256": "507973ed5bf794cf2e8150fb2c0f491c3fccc2fe2a87d12900d2dd37e6002083",
+        "report_sha256": "e8a7a7f506c20ae6cf1369d2a0aff23afe06f2a113bfb8df93fc21740dfc25c3"
+      }
+    ],
+    "sphinx-doc__sphinx-7748": [
+      {
+        "run": "low-sphinx-doc__sphinx-7748-01",
+        "resolved": false,
+        "f2p": "0/2",
+        "p2p": "12/12",
+        "turns": 24,
+        "review_turns": [
+          16
+        ],
+        "model_calls": 24,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 495846,
+        "completion_tokens": 8284,
+        "snapshot": "v1",
+        "manifest_sha256": "7c0af3a3a67beabd3a389c09b2eb42671036377e908fbc19283b56486f124cf8",
+        "patch_sha256": "35190da371e9bfb98dd2ea4fd2c092396f8ef9346822f440da1f5d5f8a3718a5",
+        "report_sha256": "5d87933ac2d7e23635a51b15004583b362202a2589f6b982c0c7613b5665455f"
+      },
+      {
+        "run": "low-sphinx-doc__sphinx-7748-02",
+        "resolved": false,
+        "f2p": "0/2",
+        "p2p": "12/12",
+        "turns": 30,
+        "review_turns": [
+          24
+        ],
+        "model_calls": 30,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 745599,
+        "completion_tokens": 10779,
+        "snapshot": "snapshot-i5x6cjes/code",
+        "manifest_sha256": "72d62cdb4a6b82b6cc7debfb9a031aec42b667d38324d9c13961036f8fb9e82a",
+        "patch_sha256": "e43ec80caf35f6184a41b80ccb166c7301e002bb878c6f2dfebeb9ee2b1ee17d",
+        "report_sha256": "5d87933ac2d7e23635a51b15004583b362202a2589f6b982c0c7613b5665455f"
+      },
+      {
+        "run": "low-sphinx-doc__sphinx-7748-03",
+        "resolved": true,
+        "f2p": "2/2",
+        "p2p": "12/12",
+        "turns": 26,
+        "review_turns": [
+          22
+        ],
+        "model_calls": 26,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 605038,
+        "completion_tokens": 10865,
+        "snapshot": "snapshot-lq1dbx8w/code",
+        "manifest_sha256": "f9acb0c7cd7f8eefafcd328fe55c84695cbcdd259f0129df7d7e83109d522308",
+        "patch_sha256": "c2ee018d90273eb134bdc6f260248ea6e5a64761ca64cdb973fa39ea8a740d09",
+        "report_sha256": "02fc46163a243d3b29b6c3b1b55ea2c93f5ee498ed2888a13fe0103fd4060082"
+      }
+    ],
+    "sphinx-doc__sphinx-9229": [
+      {
+        "run": "low-sphinx-doc__sphinx-9229-01",
+        "resolved": false,
+        "f2p": "0/1",
+        "p2p": "13/13",
+        "turns": 32,
+        "review_turns": [
+          21
+        ],
+        "model_calls": 32,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 1068810,
+        "completion_tokens": 13217,
+        "snapshot": "v2",
+        "manifest_sha256": "dd6fcab2f125c86807df7885a99c20df34425f43c8b35a7603748168e127884e",
+        "patch_sha256": "1deb087f6e9d293eaef0bacee34e3ac9c6f6c4639367b6ecc42ac8a4f4cfe814",
+        "report_sha256": "ac9b3ee09b4be38ad34037b834c5b6390fff0bc57a74b5fa7c8398e7e0cebf46"
+      },
+      {
+        "run": "low-sphinx-doc__sphinx-9229-02",
+        "resolved": false,
+        "f2p": "0/1",
+        "p2p": "13/13",
+        "turns": 42,
+        "review_turns": [
+          34
+        ],
+        "model_calls": 42,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 1273240,
+        "completion_tokens": 18822,
+        "snapshot": "snapshot-m3tfygnl/code",
+        "manifest_sha256": "98782bd81a1b57d2627a0cbeaefa564122f36492ec5a267eae2de16f5a97c6d9",
+        "patch_sha256": "999509d43aa107083539438040a6ecff66495f359459e80b3a68afd81f94559a",
+        "report_sha256": "ac9b3ee09b4be38ad34037b834c5b6390fff0bc57a74b5fa7c8398e7e0cebf46"
+      },
+      {
+        "run": "low-sphinx-doc__sphinx-9229-03",
+        "resolved": true,
+        "f2p": "1/1",
+        "p2p": "13/13",
+        "turns": 19,
+        "review_turns": [
+          13
+        ],
+        "model_calls": 19,
+        "stop_reason": "final_answer",
+        "prompt_tokens": 410443,
+        "completion_tokens": 5771,
+        "snapshot": "snapshot-vr6yus5v/code",
+        "manifest_sha256": "f9acb0c7cd7f8eefafcd328fe55c84695cbcdd259f0129df7d7e83109d522308",
+        "patch_sha256": "e215fe1e853206d43b1ae8520fa2567f5eb2426da3b288142fc78e9d46754324",
+        "report_sha256": "8745d0e17ff90dd1b3a7c892682da482939e036cff5ae5878abe7a0ee137cf1d"
+      }
+    ]
+  }
+}

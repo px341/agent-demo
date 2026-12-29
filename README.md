@@ -1,84 +1,124 @@
 # myagent
 
-一个基于 ReAct（思考→行动→观察）循环的小型 AI coding agent 终端。
+myagent 是一个在终端里协助读代码、修改文件和运行测试的 Python Agent。它通过 OpenAI 兼容接口接收模型返回的原生工具调用，在本地执行获准的操作，再把结果发回模型。可交互使用，也可把模型、工具、审批和上下文管理器分别注入 `AgentLoop`。
 
-```text
-CLI 启动
-  ↓
-AgentParams + LLM Client（.env.llm → DeepSeek）
-  ↓
-AgentLoop（ReAct 主循环）
-  ↓
-parse_action → ToolCall / FinalAnswer / Retry
-  ↓
-ToolExecutor（tools.py 注册表）
-  ↓
-观察结果回灌 → 继续推理 / 最终答案
-```
+[快速开始](#快速开始) · [命令行选项](#命令行选项) · [在 Python 中使用](#在-python-中使用) · [测试](#测试) · [评测与结果](#评测与结果)
 
 ## 快速开始
 
-```bash
-# 先准备 .env.llm（参考 .env.example）
-DEEPSEEK_API_KEY=sk-xxx
-DEEPSEEK_API_BASE=https://api.deepseek.com
-DEEPSEEK_MODEL=deepseek-v4-flash
+以下命令在仓库根目录执行。项目在 Linux 和 Python 3.13 下验证，终端入口使用 `readline`。Git 工具需要本机安装 Git。
 
-python -m myagent            # 交互式多轮 REPL
-python -m myagent --cwd DIR  # 指定工作目录
-python -m myagent --no_memory # 不启用记忆（不存档、不注入跨会话记忆）
-python -m myagent --no_compose # 禁用上下文压缩，REPL 最多保留 300 条历史消息
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install openai python-dotenv tiktoken
+python -m myagent --help
 ```
 
-REPL 内建命令：`/exit`、`/quit`。
+在仓库根目录创建 `.env.llm`，将下面的占位值换成自己的配置。该文件已加入 [.gitignore](.gitignore)。普通终端会优先读取已有环境变量。使用其他兼容服务时沿用这三个变量名，填入该服务的地址、密钥和支持工具调用的模型名。
 
-## 本地模型与评测
+```dotenv
+DEEPSEEK_API_KEY=replace-with-your-key
+DEEPSEEK_API_BASE=https://api.deepseek.com
+DEEPSEEK_MODEL=deepseek-v4-flash
+```
 
-本服务器已配置 Conda 环境 `llm` 和 Qwen3-8B 本地推理，并完成 C-Eval、RGB 中文和 MultiHop-RAG 基线评测。环境说明、运行脚本与完整逐题结果见 [benchmarks/README.md](benchmarks/README.md)。
+首次试用可关掉跨会话记忆，先让模型做一次只读操作。
 
-## 模块清单
+```bash
+python -m myagent --cwd "$PWD" --no_memory
+```
 
-`myagent/` 共 10 个 Python 文件（约 1350 行），分层如下：
+输入「读取 myagent/argparse.py，列出命令行参数，不修改文件」。输入 `/exit` 或 `/quit` 退出。实际对话会请求所配置的模型接口，可能产生费用。
 
-| 模块 | 职责 |
-|------|------|
-| `__main__.py` | 入口，仅调用 `cli.main()` |
-| `cli.py` | 启动装配；REPL 多轮模式；结果打印 |
-| `argparse.py` | 命令行参数解析（集中管理，新参数只加 `add_argument`） |
-| `agent_config.py` | `AgentParams` 参数与 `Message` 统一消息格式 |
-| `api_config.py` | LLM 生成参数与默认 system prompt |
-| `provider.py` | DeepSeek 客户端；透传 `reasoning_content` metadata，防多轮 400 |
-| `contracts.py` | 主循环输入/输出契约 + 依赖注入 Protocol |
-| `agent_loop.py` | ReAct 主循环；轨迹记录；`step_to_messages` 消息重建；注入记忆段 |
-| `actions.py` | 模型输出解析为 `ToolCall` / `FinalAnswer` / `Retry` |
-| `tools/` | 工具注册表与执行器（`read_file` / `list_files` 等 10 个，装饰器注册扩展） |
-| `memory/` | 记忆系统：会话 jsonl 存档、脱敏、水位线摘要、跨会话注入（`MemoryManager`） |
-| `context/` | 上下文压缩：三部分预算管理（system+memory / 本轮 session / 用户输入） |
-| `prompts/` | 系统提示词（工具 / 环境 / 摘要提取 / 摘要聚合） |
+## 命令行选项
 
-## 主循环流程
+| 选项 | 行为 |
+|---|---|
+| `--cwd DIR` | 在指定目录内启动，默认当前目录。切换到其他项目时建议传绝对路径。 |
+| `--memory_dir DIR` | 指定会话存档和摘要目录，默认是 myagent 仓库下的 `memories/`。不同项目可指定不同目录。 |
+| `--no_memory` | 关闭会话存档、启动时的历史汇总和跨会话记忆注入。当前会话仍有多轮历史。 |
+| `--no_compose` | 关闭上下文摘要与预算裁剪。交互会话改用 300 条历史消息的上限，并保护工具调用与返回结果的配对。 |
+| `-h`、`--help` | 打印参数后退出，无需模型密钥。 |
 
-每次 `loop.run()`：
+### 工具权限和数据范围
 
-1. 拼接 `system + 历史 + 当前请求` 消息列表；
-2. `llm.complete(messages)` 得到原始输出；
-3. `parse_action` 解析为 Action：
-   - `final` → 返回 `FINAL_ANSWER`；
-   - `tool_call` → 通过注入的 `ToolExecutor` 执行（未注入则回灌错误观察），结果经 `step_to_messages` 重建为 `assistant + tool` 消息回灌；
-   - `retry` / 非法 JSON → 把原因作为 `user` 反馈回灌，模型重试（不消耗工具计数）；
-4. 超过 `max_turns` → 以 `MAX_TURNS` 收口；
-5. LLM 异常 → 以 `ERROR` 收口。
+命令行使用 [ConsoleApprovalGate](myagent/approval.py)。同一轮有多个调用时按批询问，只有整批都是只读工具才自动放行。输入 `y` 或 `yes` 批准，输入 `n` 或 `no` 拒绝。拒绝后本批不执行，当前任务以 `tool_error` 结束。
 
-## 关键设计
+| 默认行为 | 工具 |
+|---|---|
+| 直接读取 | `read_file`、`list_files`、`git_status`、`git_diff` |
+| 确认后写入 | `create_file`、`write_file`、`edit_file`、`create_dir`、`write_dir`、`rename_dir`、`git_apply_patch` |
+| 确认后删除 | `delete_file`、`delete_dir` |
+| 确认后执行命令 | `run_shell`，默认超时 30 秒。普通终端按参数列表执行单条命令，不支持直接使用管道和重定向。 |
 
-- **契约与依赖注入分离**：`contracts.py` 定义 `LLMClient`（必需）、`ToolExecutor` / `MemoryStore` / `ContextComposer`（可选）Protocol，主循环不感知具体实现；工具、记忆、上下文压缩各自接入。
-- **上下文压缩（context/）**：工具结果默认完整进入上下文。整体输入达到 75% 水位后，摘要旧历史并尝试降到 30%。用户原文受保护，工具调用与结果保持配对。最新工具结果单独超出可用窗口时，按剩余上下文预算裁剪。
-- **轮数与工具计数分离**：`attempts`（模型调用次数）与 `tool_calls`（实际工具调用次数）分别统计，格式错误的输出只消耗重试轮。
-- **DeepSeek thinking mode 兼容**：`reasoning_content` 提取进 metadata，随 assistant 消息原样回传，否则真实端点返回 400。
-- **多轮历史由调用方持有**：`AgentLoop` 每次只处理一个请求，不修改调用方传入的历史；REPL 层用 `step_to_messages` 从轨迹重建历史。
+`--cwd` 设置进程工作目录。文件和目录工具会检查解析后的路径，获准的外部命令仍使用本机账号的权限。请在可信工作区使用，审批前检查命令和参数。模型可能收到用户输入、初始文件树、工具输出及启用的记忆内容。将密钥放在模型无需访问的位置。关闭记忆不会阻止当前请求发送工具结果。
 
-## 现状与待办
+## 在 Python 中使用
 
-- 工具（10 个：文件/目录读写改删）已接入 CLI，read 免询问、write/delete 走审批闸门；
-- 记忆系统已接入：启动时自动汇总历史会话（`sweep()`，mtime 水位线幂等 + 失败重试），REPL 每轮存档会话原文（脱敏），退出标记会话；`memories/summary.md` 作为「跨会话记忆」注入 system prompt（默认 4000 字符截断）。`--no_memory` 可禁用；
-- 上下文压缩默认启用，REPL 历史按整体 token 水位触发摘要与裁剪。`--no_compose` 禁用上下文压缩，此时 REPL 按 300 条消息上限成对裁剪历史。
+下面的例子显式选择 `low`，并要求在首次准备交付时检查遗漏。模型接口需要支持 `reasoning_effort`。例子会实际调用接口，沿用终端的工具审批策略。
+
+```python
+from myagent.agent_config import AgentParams
+from myagent.agent_loop import AgentLoop
+from myagent.approval import ConsoleApprovalGate
+from myagent.contracts import AgentRequest
+from myagent.provider import OpenAICompatibleModelClient
+from myagent.tools import ToolExecutor
+
+params = AgentParams(cwd=".", max_turns=8, reasoning_effort="low")
+loop = AgentLoop(
+    params,
+    llm=OpenAICompatibleModelClient(params),
+    tools=ToolExecutor(params.cwd),
+    approval_gate=ConsoleApprovalGate(),
+)
+response = loop.run(AgentRequest(
+    user_input="阅读 myagent/argparse.py，概括启动选项。",
+    review_prompt="复核是否遗漏了默认值和禁用开关。",
+))
+print(response.stop_reason.value, response.turns_used, response.tool_calls)
+print(response.final_answer or response.error)
+```
+
+- 普通会话的 `reasoning_effort` 默认为 `None`，客户端省略该参数。同一客户端发出的主循环和摘要请求使用相同配置。
+- `review_prompt` 按请求设置，默认关闭。首次收到无工具调用的回复且还有剩余轮次时，主循环保留草稿、追加一次复核请求。模型仍可调用工具，复核和修复共用原有轮数上限。若首份答案已用完轮次，直接返回该答案。
+- 接续对话时，把 `response.messages` 作为下一次 `AgentRequest` 的 `messages`。上例只注入了工具和审批，若需要终端的记忆和压缩行为，可参照 [CLI 的装配方式](myagent/cli.py)。
+- 直接构造 `AgentLoop` 时，调用方负责提供审批对象。传入可写工具而省略 `approval_gate` 会跳过交互确认。
+
+### 主循环与上下文
+
+1. [AgentLoop](myagent/agent_loop.py) 首次请求时拼接系统提示、跨会话记忆和环境快照，后续请求复用该前缀。文件树、Git 分支和日期反映初始状态，需要最新值时通过工具查询。
+2. [模型客户端](myagent/provider.py) 发送消息与工具定义，解析原生 `tool_calls`，并保留接口返回的 `reasoning_content` 供后续请求回传。
+3. 同一批调用获准后按顺序执行。每条工具结果与原调用 ID 配对。可恢复错误会反馈给模型，致命错误会标记已执行和跳过的调用。
+4. [响应](myagent/contracts.py) 的 `stop_reason` 区分 `final_answer`、`max_turns`、`tool_error` 和 `error`。普通会话默认最多 15 轮。轮数、实际分发到执行器的工具次数和一次基准评测的尝试次数分别统计。
+
+默认启用的 [ContextComposer](myagent/context/composer.py) 在预留输出空间后管理输入预算。工具返回的内容默认不再按固定单条 token 上限提前裁剪，工具本身仍可设置输出限制。整体达到 75% 水位时尝试汇总旧历史并降到 30%，保留当前用户原文。最新工具组单独超出窗口时按剩余空间处理，避免孤立的工具消息。可通过 `max_tool_tokens` 或 `tool_token_limits` 显式设置上限。分词优先使用 tiktoken 的 `cl100k_base`，不可用时退回近似计数。
+
+### 本地数据
+
+| 位置 | 内容和生命周期 |
+|---|---|
+| `.env.llm` | 接口凭据和模型配置。仅在本地维护。 |
+| `memories/session_*.jsonl` | 启用记忆时按会话写入的脱敏消息。启动时可能调用模型汇总历史会话。 |
+| `memories/.state/`、`memories/*.summary.md`、`memories/summary.md` | 汇总进度、单次摘要和跨会话摘要。默认最多注入 4,000 个字符。 |
+| `.storage/tool_outputs/` | 工作目录下可能保存的被裁剪工具原文。该目录与记忆开关相互独立。 |
+
+## 测试
+
+```bash
+python -m unittest discover -s test
+python -m unittest test.test_agent_loop test.test_provider test.test_swebench_low
+```
+
+单元测试使用替身模拟模型，部分用例在临时目录执行 Git 和 Shell 命令。首次使用 tiktoken 可能需要下载分词表，离线环境可设置 `TIKTOKEN_CACHE_DIR` 指向已有缓存。真实接口测试 [smoke_real.py](test/smoke_real.py) 不在上述自动发现范围内。
+
+## 评测与结果
+
+| 入口 | 范围 |
+|---|---|
+| [SWE-bench Verified Mini 五题报告](benchmarks/swebench/REPORT.md) | 12 月五道未通过题在 `kimi-k3.2-flash-eco`、`low` 下共尝试 15 次，逐题修复后 5/5 通过。首轮 0/5。 |
+| [补丁核验与复跑说明](benchmarks/swebench/README.md) | 核对每题的补丁、提交版本和评分记录，了解预算、容器依赖与已有运行的恢复方式。 |
+| [本地模型和检索评测](benchmarks/README.md) | Qwen3-8B、本地 C-Eval、RGB 和 MultiHop-RAG 的环境与结果。 |
+
+SWE-bench 的生成工具在独立 Docker 容器内运行。专用的低推理强度、复核提示和逐题预算只在该批次入口启用，不会改变普通 REPL 的审批策略。
