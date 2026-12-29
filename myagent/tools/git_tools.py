@@ -1,10 +1,8 @@
-"""git 工具：状态查看 / diff（hunk 对齐裁剪）/ patch 应用。
+"""git 工具：状态查看 / diff / patch 应用。
 
 - 全部 ``git -C <cwd>`` 执行（cwd 由 executor 注入），timeout=30 硬超时；
 - 非零退出 / 非 git 仓库 → CommandError（可恢复，stderr 回灌）；
-- ``git_diff`` 对 context 有直接指导意义：默认先给 ``--stat`` 摘要，
-  完整 diff 用 hunk 对齐裁剪（clip_diff_hunks）——保留完整的 hunk，
-  不把 patch 从中间切碎，模型看到的变更结构完整。
+- ``git_diff`` 返回 ``--stat`` 摘要和完整 diff。显式指定 token 预算时按 hunk 裁剪。
 """
 from __future__ import annotations
 
@@ -17,10 +15,6 @@ from .registry import register_tool
 
 #: git 命令硬超时（真正杀掉子进程）。
 GIT_TIMEOUT = 30
-
-#: diff hunk 裁剪预算（token，与 ContextComposer 的 git_diff 上限对齐）。
-DIFF_BUDGET_TOKENS = 3500
-
 
 def _run_git(cwd: Path, args: list[str], input_text: str | None = None) -> str:
     """执行 git 命令，成功返回 stdout；失败抛 CommandError。"""
@@ -58,24 +52,23 @@ def git_status(args: dict, cwd: Path) -> str:
 
 @register_tool(
     "git_diff",
-    description="查看工作区变更（git diff）：默认返回 stat 摘要 + 完整 diff"
-    "（hunk 对齐裁剪，保留完整 hunk）；可指定单文件 path。",
+    description="查看工作区变更（git diff）：默认返回 stat 摘要和完整 diff。可指定单文件 path。",
     risk="read",
     parameters={
         "path": {"type": "string", "description": "只看指定文件的 diff（相对工作目录）"},
         "cached": {"type": "boolean", "default": False, "description": "查看暂存区（git diff --cached）"},
-        "max_tokens": {"type": "integer", "default": 3500, "description": "diff 裁剪预算（token）"},
+        "max_tokens": {"type": "integer", "description": "可选，按 hunk 裁剪 diff 的 token 预算"},
     },
 )
 def git_diff(args: dict, cwd: Path) -> str:
     cached = bool(args.get("cached"))
     path = args.get("path")
-    max_tokens = int(args.get("max_tokens") or DIFF_BUDGET_TOKENS)
+    max_tokens = args.get("max_tokens")
     base = ["diff"] + (["--cached"] if cached else [])
 
     # 1) stat 摘要（小，总能完整返回）。
     stat = _run_git(cwd, [*base, "--stat"])
-    # 2) 完整 diff（单文件或全部），hunk 对齐裁剪。
+    # 2) 完整 diff（单文件或全部）。
     diff_args = [*base]
     if path:
         diff_args.extend(["--", str(path)])
@@ -83,8 +76,8 @@ def git_diff(args: dict, cwd: Path) -> str:
 
     if not raw_diff.strip():
         return f"工作区无变更（暂存区={cached}）"
-    clipped = clip_diff_hunks(raw_diff, max_tokens)
-    return f"{stat}\n\n{clipped}"
+    diff = clip_diff_hunks(raw_diff, int(max_tokens)) if max_tokens else raw_diff
+    return f"{stat}\n\n{diff}"
 
 
 @register_tool(

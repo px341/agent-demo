@@ -29,16 +29,11 @@ class AgentParams:
     # 最大轮数：用于限制消息的最大轮数，默认为 15。
     max_turns: int = 15
 
-    # 上下文压缩：单条 tool 输出的默认 token 上限（超出按 3:7 头尾裁剪）。
-    max_tool_tokens: int = 2500
+    # 可选的单条工具输出 token 上限；默认由整体上下文预算管理。
+    max_tool_tokens: int | None = None
 
-    # 上下文压缩：按工具名覆写的单条 token 上限（如读文件/diff 适当放宽）。
-    tool_token_limits: dict[str, int] = field(
-        default_factory=lambda: {
-            "read_file": 3500,
-            "git_diff": 3500,
-        }
-    )
+    # 可选的按工具名覆盖配置。
+    tool_token_limits: dict[str, int] = field(default_factory=dict)
 
     # 上下文压缩：双水位线迟滞控制（到达高水位触发 summarize+trim，压到低水位以下）。
     compact_trigger_ratio: float = 0.75

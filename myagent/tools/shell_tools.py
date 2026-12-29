@@ -18,7 +18,7 @@ from pathlib import Path
 from ..errors import CommandError, ToolPermissionError, ToolTimeoutError
 from .registry import register_tool
 
-#: 输出截断上限（工具层自限，防单条 tool 输出爆 max_tool_tokens）。
+#: Shell 标准输出的字符上限。
 MAX_OUTPUT_CHARS = 8000
 
 #: 错误输出截断上限（回灌给模型时各截断）。

@@ -1,12 +1,12 @@
 """环境上下文 prompt 构建：角色定义 + 环境信息 + workspace tree。
 
-主循环每次运行时调用 :func:`build_environment_prompt` 生成
+主循环首次请求时调用 :func:`build_environment_prompt` 生成
 「环境与角色」系统提示（与静态的 tools_system_prompt.md 拼接），
-让模型无需调用工具即可感知工作区结构与运行环境。
+随后在会话内复用，作为工作区结构与运行环境的初始快照。
 
 - workspace tree 有深度限制并忽略内部/临时目录（.git/.venv 等），
   避免大目录撑爆上下文；
-- 环境信息包括 cwd、操作系统、Python 版本、Git 仓库状态、当前时间。
+- 环境信息包括 cwd、操作系统、Python 版本、Git 仓库状态、快照日期。
 """
 from __future__ import annotations
 

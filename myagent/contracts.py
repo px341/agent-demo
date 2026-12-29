@@ -106,7 +106,7 @@ class ContextComposer(Protocol):
     实现见 myagent.context 包（ContextComposer）。主循环在组装完
     system prompt 后调用 ``compose``，由实现按三部分预算压缩：
     - Part 1：system（prompt + 跨会话 memory）；
-    - Part 2：本轮会话历史（tool 输出单条裁剪 + 总量丢弃，非 tool 强压缩）；
+    - Part 2：本轮会话历史（工具结果默认完整保留，按整体预算摘要和裁剪）；
     - Part 3：用户输入不可压缩。
 
     实现不修改入参；返回全新消息列表。实现示例：:

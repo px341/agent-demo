@@ -9,8 +9,10 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -23,7 +25,13 @@ from myagent.contracts import (
     StepRecord,
     StopReason,
 )
-from myagent.cli import _print_response, _repl, _trim_history
+from myagent.cli import (
+    MAX_HISTORY_MESSAGES,
+    _print_response,
+    _repl,
+    _trim_history,
+    main,
+)
 
 
 class FakeLoop:
@@ -182,6 +190,30 @@ class CliReplTest(unittest.TestCase):
             [(m.role, m.content) for m in next_history],
             [(m.role, m.content) for m in compacted],
         )
+
+    def test_default_repl_keeps_request_prefix_past_legacy_message_limit(self):
+        turns = MAX_HISTORY_MESSAGES // 2 + 2
+        inputs = [f"问题 {i}" for i in range(turns)]
+        with (
+            tempfile.TemporaryDirectory() as cwd,
+            mock.patch.object(sys, "argv", ["myagent", "--cwd", cwd, "--no_memory"]),
+            mock.patch("myagent.cli.os.chdir"),
+            mock.patch("builtins.input", side_effect=[*inputs, "/exit"]),
+            mock.patch("builtins.print"),
+            mock.patch("myagent.provider._get_client") as get_client,
+        ):
+            create = get_client.return_value.chat.completions.create
+            create.return_value = SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="好"))]
+            )
+            self.assertEqual(main(), 0)
+
+        self.assertEqual(create.call_count, turns)
+        previous, latest = (call.kwargs for call in create.call_args_list[-2:])
+        self.assertEqual(latest["tools"], previous["tools"])
+        self.assertEqual(latest["messages"][:-2], previous["messages"])
+        self.assertEqual(latest["messages"][1]["content"], inputs[0])
+        self.assertEqual(latest["messages"][-1]["content"], inputs[-1])
 
     def test_print_response_exit_codes(self):
         self.assertEqual(_print_response(final_response("好")), 0)

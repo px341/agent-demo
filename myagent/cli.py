@@ -19,6 +19,8 @@ from .provider import OpenAICompatibleModelClient
 from .tools import ToolExecutor
 
 
+#: 未启用上下文压缩时使用的 REPL 历史消息数上限。
+MAX_HISTORY_MESSAGES = 300
 
 BANNER = r"""
  ███╗   ███╗██╗   ██╗ █████╗  ██████╗ ███████╗███╗   ██╗████████╗
@@ -64,8 +66,8 @@ def main() -> int:
         # 失败自动重试），产出跨会话 summary.md 供本轮注入。
         _sweep_memory(memory)
 
-    # 上下文压缩：--no_compose 禁用；否则启用单条工具裁剪 + 75%/30% 双水位线
-    # Summarize+Trim 流水线（复用 LLM 客户端生成增量摘要，超限工具原文落盘至 .storage）。
+    # 上下文压缩：启用 75%/30% 双水位线，复用 LLM 客户端生成增量摘要。
+    # 硬预算兜底裁剪最近工具结果时，可把原文存入 .storage。
     composer = None
     if not args.no_compose:
         composer = ContextComposer(
@@ -93,7 +95,8 @@ def main() -> int:
         composer=composer,
     )
 
-    return _repl(loop, memory)
+    history_limit = MAX_HISTORY_MESSAGES if composer is None else None
+    return _repl(loop, memory, history_limit=history_limit)
 
 
 def _sweep_memory(memory: MemoryManager) -> None:
@@ -109,7 +112,12 @@ def _sweep_memory(memory: MemoryManager) -> None:
         print(f"⚠️ 历史会话汇总失败（不影响本次会话）：{exc}", file=sys.stderr)
 
 
-def _repl(loop: AgentLoop, memory: MemoryManager | None = None) -> int:
+def _repl(
+    loop: AgentLoop,
+    memory: MemoryManager | None = None,
+    *,
+    history_limit: int | None = MAX_HISTORY_MESSAGES,
+) -> int:
     """交互式多轮对话：每轮驱动一次主循环，跨轮历史由本层持有。
 
     启用记忆时，每轮把 user 输入与轨迹消息（与 history 同一来源
@@ -150,12 +158,14 @@ def _repl(loop: AgentLoop, memory: MemoryManager | None = None) -> int:
         # summarize+trim 结果持久化到下一轮，不再反复触发压缩）；未提供时退化
         # 为按响应轨迹重建（兼容单测 FakeLoop）。
         if response.messages is not None:
-            history = _trim_history(list(response.messages))
+            history = list(response.messages)
         else:
             history.append(Message(role="user", content=user_input))
             for step in response.steps:
                 history.extend(step_to_messages(step))
-            history = _trim_history(history)
+        # 启用上下文压缩时由 token 水位统一控制历史，避免按条数提前丢弃前缀。
+        if history_limit is not None:
+            history = _trim_history(history, limit=history_limit)
 
 
 def _archive_steps(memory: MemoryManager, response: AgentResponse) -> None:
@@ -163,10 +173,6 @@ def _archive_steps(memory: MemoryManager, response: AgentResponse) -> None:
     for step in response.steps:
         for message in step_to_messages(step):
             memory.append_message(message)
-
-
-#: REPL 持有的会话历史消息数上限（超出后保留最近，配对被安全裁剪）。
-MAX_HISTORY_MESSAGES = 300
 
 
 def _trim_history(history: list[Message], limit: int = MAX_HISTORY_MESSAGES) -> list[Message]:

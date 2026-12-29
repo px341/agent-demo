@@ -27,7 +27,7 @@ DEEPSEEK_MODEL=deepseek-v4-flash
 python -m myagent            # 交互式多轮 REPL
 python -m myagent --cwd DIR  # 指定工作目录
 python -m myagent --no_memory # 不启用记忆（不存档、不注入跨会话记忆）
-python -m myagent --no_compose # 不启用上下文压缩（不裁剪 tool 输出、不丢弃历史）
+python -m myagent --no_compose # 禁用上下文压缩，REPL 最多保留 300 条历史消息
 ```
 
 REPL 内建命令：`/exit`、`/quit`。
@@ -72,7 +72,7 @@ REPL 内建命令：`/exit`、`/quit`。
 ## 关键设计
 
 - **契约与依赖注入分离**：`contracts.py` 定义 `LLMClient`（必需）、`ToolExecutor` / `MemoryStore` / `ContextComposer`（可选）Protocol，主循环不感知具体实现；工具、记忆、上下文压缩各自接入。
-- **上下文压缩（context/）**：每次请求的输入分三部分预算——用户输入不可压缩；tool 输出单条超限裁剪为开头+结尾各半、总量超限丢弃最早结果（保留最新一对）；整体仍超则丢弃最早非 tool 消息。tool 消息与其 assistant 声明成对处理，绝不留下孤儿消息，预算充足时零改动。
+- **上下文压缩（context/）**：工具结果默认完整进入上下文。整体输入达到 75% 水位后，摘要旧历史并尝试降到 30%。用户原文受保护，工具调用与结果保持配对。最新工具结果单独超出可用窗口时，按剩余上下文预算裁剪。
 - **轮数与工具计数分离**：`attempts`（模型调用次数）与 `tool_calls`（实际工具调用次数）分别统计，格式错误的输出只消耗重试轮。
 - **DeepSeek thinking mode 兼容**：`reasoning_content` 提取进 metadata，随 assistant 消息原样回传，否则真实端点返回 400。
 - **多轮历史由调用方持有**：`AgentLoop` 每次只处理一个请求，不修改调用方传入的历史；REPL 层用 `step_to_messages` 从轨迹重建历史。
@@ -81,5 +81,4 @@ REPL 内建命令：`/exit`、`/quit`。
 
 - 工具（10 个：文件/目录读写改删）已接入 CLI，read 免询问、write/delete 走审批闸门；
 - 记忆系统已接入：启动时自动汇总历史会话（`sweep()`，mtime 水位线幂等 + 失败重试），REPL 每轮存档会话原文（脱敏），退出标记会话；`memories/summary.md` 作为「跨会话记忆」注入 system prompt（默认 4000 字符截断）。`--no_memory` 可禁用；
-- 上下文压缩已接入：默认启用，按预算压缩输入（tool 单条裁剪 + 总量丢弃 + 非 tool 丢弃）；`--no_compose` 可禁用。`max_input_tokens` 由此生效；
-- REPL 历史有上限（默认 300 条消息），超出后配对安全裁剪，保证不产生孤儿消息。
+- 上下文压缩默认启用，REPL 历史按整体 token 水位触发摘要与裁剪。`--no_compose` 禁用上下文压缩，此时 REPL 按 300 条消息上限成对裁剪历史。

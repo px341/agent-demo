@@ -1,14 +1,12 @@
-"""上下文压缩：入列一次性裁剪 + 双水位线（75% → ≤30%）Summarize+Trim 流水线。
+"""上下文压缩：双水位线（75% → ≤30%）Summarize+Trim 流水线。
 
 核心设计：
 - **Part 3（当前用户输入）铁律保护**：token 全额预留，原样保留不丢弃、不改写；
 - **Part 1（system + memory）**：正常不触发；仅当 system 自身超预算时优先压缩
   ``## 跨会话记忆`` 段，不够再截尾部；
 - **Part 2（session history）两层机制**：
-  1. **入列一次性工具裁剪（KV Cache 友好）**：
-     - 单条 tool 输出超过上限（默认 2500 token，可按工具名如 ``read_file`` /
-       ``git_diff`` 覆写）时，在首次入列时执行一次性裁剪并打标 ``clipped=True``，
-       此后直到触发水位线压缩前不再改动，避免破坏 Prefix Cache；
+  1. **可选的入列工具裁剪**：默认保留完整工具结果。调用方显式配置单条上限时，
+     超限结果在入列时裁剪并打标 ``clipped=True``，避免反复改写；
      - ``ToolError`` 错误输出不裁剪；unified diff 走 ``clip_diff_hunks``；
        ``read_file`` 走按行边界 3:7 裁剪并标注省略行号；其余走 3:7 头尾裁剪；
      - 配置了 ``overflow_dir`` 时顺手把超限工具原文落盘，裁剪标记给出路径供回查。
@@ -25,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -104,7 +103,7 @@ class ContextComposer:
         self,
         max_input_tokens: int,
         max_output_tokens: int,
-        max_tool_tokens: int = 2500,
+        max_tool_tokens: int | None = None,
         max_total_tool_tokens: int | None = None,
         *,
         tool_token_limits: dict[str, int] | None = None,
@@ -120,7 +119,7 @@ class ContextComposer:
         # 输出预留：防止输入塞满窗口导致真实端点 400（max_output_tokens 或 20% 取小）。
         reserve = min(max_output_tokens, int(0.2 * max_input_tokens))
         self.input_budget = max(1, max_input_tokens - reserve)
-        self.max_tool_tokens = max(0, max_tool_tokens)
+        self.max_tool_tokens = max(0, max_tool_tokens) if max_tool_tokens is not None else None
         self.tool_token_limits: dict[str, int] = {
             k: max(0, int(v)) for k, v in (tool_token_limits or {}).items()
         }
@@ -203,7 +202,7 @@ class ContextComposer:
 
         - 第一条 system 保留不重复截断；
         - ``user_input``（未提供时为最后一条 user 消息）受铁律保护，永不丢弃；
-        - 新入列的超限 tool 输出一次性裁剪；
+        - 显式配置单条上限时，超限 tool 输出入列裁剪一次；
         - 30%~75% 区间零改动直通，到达 75% 水位线才触发 Summarize+Trim。
         """
         if not messages:
@@ -265,8 +264,9 @@ class ContextComposer:
     ) -> list[Message]:
         msgs = list(body)
 
-        # 1) 单条工具输出入列一次性裁剪（已打标 clipped 的跳过，保护 Prefix Cache）。
-        msgs = self._clip_tool_outputs(msgs)
+        # 1) 仅在有显式单条上限时提前裁剪。
+        if self.max_tool_tokens is not None or self.tool_token_limits:
+            msgs = self._clip_tool_outputs(msgs)
 
         # 2) 可选兼容阶段：仅当显式配置了 max_total_tool_tokens 时才提前丢弃旧工具组。
         if self.max_total_tool_tokens is not None:
@@ -334,7 +334,7 @@ class ContextComposer:
                         mapping[str(cid)] = str(name)
         return mapping
 
-    def _limit_for_tool(self, tool_name: str | None) -> int:
+    def _limit_for_tool(self, tool_name: str | None) -> int | None:
         if self.max_tool_tokens == 0:
             return 0
         if tool_name and tool_name in self.tool_token_limits:
@@ -361,13 +361,16 @@ class ContextComposer:
             return None
 
     def _clip_tool_outputs(self, msgs: list[Message]) -> list[Message]:
-        """阶段 1：单条 tool 输出入列一次性裁剪（已裁剪消息跳过以保 KV Cache）。"""
+        """按显式配置裁剪工具输出，已裁剪的消息保持稳定。"""
         name_map = self._tool_name_map(msgs)
         out = list(msgs)
         for i, m in enumerate(out):
             if m.role != "tool":
                 continue
-            limit = self._limit_for_tool(name_map.get(m.tool_call_id or ""))
+            tool_name = name_map.get(m.tool_call_id or "")
+            limit = self._limit_for_tool(tool_name)
+            if limit is None:
+                continue
             if (m.metadata or {}).get("clipped") and (limit > 0 or not m.content):
                 continue
             if count_tokens(m.content) <= limit:
@@ -375,39 +378,31 @@ class ContextComposer:
             if _is_error_tool_message(m):
                 continue
 
-            text = m.content or ""
-            tool_name = name_map.get(m.tool_call_id or "")
-            overflow_path = (
-                self._save_overflow(text, m.tool_call_id) if limit > 0 else None
-            )
-
-            if limit == 0:
-                clipped = ""
-            elif _is_diff_content(text):
-                clipped = clip_diff_hunks(text, limit)
-            elif tool_name == "read_file":
-                clipped = clip_read_file_output(
-                    text, limit, head_ratio=0.3, overflow_path=overflow_path
-                )
-            else:
-                hint = (
-                    f"完整输出已保存至 {overflow_path}，可按需用 read_file 查看"
-                    if overflow_path
-                    else None
-                )
-                clipped = clip_head_tail(text, limit, head_ratio=0.3, hint=hint)
-
-            new_meta = dict(m.metadata or {})
-            new_meta["clipped"] = True
-            if overflow_path:
-                new_meta["overflow_path"] = overflow_path
-            out[i] = Message(
-                role="tool",
-                content=clipped,
-                tool_call_id=m.tool_call_id,
-                metadata=new_meta,
-            )
+            out[i] = self._clip_tool_output(m, tool_name, limit)
         return out
+
+    def _clip_tool_output(
+        self, message: Message, tool_name: str | None, limit: int
+    ) -> Message:
+        text = message.content or ""
+        overflow_path = self._save_overflow(text, message.tool_call_id) if limit > 0 else None
+        if limit == 0:
+            clipped = ""
+        elif _is_diff_content(text):
+            clipped = clip_diff_hunks(text, limit)
+        elif tool_name == "read_file":
+            clipped = clip_read_file_output(text, limit, overflow_path=overflow_path)
+        else:
+            hint = (
+                f"完整输出已保存至 {overflow_path}，可按需用 read_file 查看"
+                if overflow_path else None
+            )
+            clipped = clip_head_tail(text, limit, hint=hint)
+
+        metadata = {**(message.metadata or {}), "clipped": True}
+        if overflow_path:
+            metadata["overflow_path"] = overflow_path
+        return replace(message, content=clipped, metadata=metadata)
 
     def _enforce_legacy_tool_total(self, msgs: list[Message]) -> list[Message]:
         """兼容模式：仅当显式指定 max_total_tool_tokens 时执行旧版最早工具组淘汰。"""
@@ -723,7 +718,50 @@ class ContextComposer:
             del out[idx]
             if fallback_protected_idx is not None and idx < fallback_protected_idx:
                 fallback_protected_idx -= 1
+
+        excess = total_now() - self.input_budget
+        if excess > 0:
+            self._fit_latest_tool_group(out, excess)
         return out
+
+    def _fit_latest_tool_group(self, msgs: list[Message], excess: int) -> None:
+        """最新工具组单独超窗时，按剩余窗口裁剪结果，保留调用配对。"""
+        groups = self._collect_tool_pairs(msgs)
+        if not groups:
+            return
+
+        group = groups[-1]
+        tool_names = self._tool_name_map(msgs)
+        results = sorted(group[1:], key=lambda i: count_tokens(msgs[i].content), reverse=True)
+        for i in results:
+            message = msgs[i]
+            original_size = count_tokens(message.content)
+            limit = max(0, original_size - excess)
+            cropped = self._clip_tool_output(
+                message, tool_names.get(message.tool_call_id or ""), limit
+            )
+            size = count_tokens(cropped.content)
+            if size > limit:
+                # 格式化后的裁剪结果可能超过预算，退回通用头尾裁剪。
+                hint = cropped.metadata.get("overflow_path")
+                text = clip_head_tail(
+                    message.content or "", limit,
+                    hint=f"完整输出：{hint}" if hint else None,
+                )
+                cropped = replace(cropped, content=text)
+                size = count_tokens(text)
+            if size > limit:
+                marker = _CLIPPED_MARK if count_tokens(_CLIPPED_MARK) <= limit else ""
+                cropped = replace(cropped, content=marker)
+                size = count_tokens(marker)
+            msgs[i] = cropped
+            excess -= original_size - size
+            if excess <= 0:
+                return
+
+        # 调用声明自身也超窗时，整组移除以避免留下孤立消息。
+        for i in reversed(group):
+            del msgs[i]
 
     # ---- 语义单元与工具配对辅助 ----
 

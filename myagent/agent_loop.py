@@ -212,8 +212,7 @@ class AgentLoop:
         tool_calls = 0
 
         for turn in range(1, max_turns + 1):
-            # 每轮发给 LLM 前压缩当前消息列表：tool 结果是轮内 append 进来的，
-            # 需触发入列一次性裁剪与 75% 水位线检查。
+            # 每轮发给 LLM 前重新检查整体水位，将刚追加的工具结果纳入预算。
             if self.composer is not None:
                 messages = self._recompress_messages(
                     messages, request.user_input, openai_tools

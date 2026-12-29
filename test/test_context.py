@@ -705,7 +705,7 @@ class InTurnComposeTest(unittest.TestCase):
         )
         params = AgentParams(cwd=str(self.tmp.name), max_turns=3)
         loop = AgentLoop(
-            params, llm=llm, tools=tools, composer=self._make(max_input=3000)
+            params, llm=llm, tools=tools, composer=self._make(max_input=6000)
         )
         resp = loop.run(AgentRequest(user_input="读文件"))
         self.assertEqual(resp.stop_reason, StopReason.FINAL_ANSWER)
@@ -716,6 +716,27 @@ class InTurnComposeTest(unittest.TestCase):
         self.assertLess(len(tool_msgs[0].content), 1000)
         # 配对保持。
         self.assertEqual(tool_msgs[0].tool_call_id, "call_1")
+
+    def test_default_sends_full_tool_result_to_model_below_watermark(self):
+        result = "文件内容 " * 6000
+        tools = self._FakeTools(result)
+        llm = self._FakeLLM(
+            [self._tool_resp("read_file", "call_1"), LLMResponse(text="ok")]
+        )
+        params = AgentParams(cwd=str(self.tmp.name), max_turns=3)
+        composer = ContextComposer(
+            max_input_tokens=params.max_input_tokens,
+            max_output_tokens=params.max_output_tokens,
+            max_tool_tokens=params.max_tool_tokens,
+            tool_token_limits=params.tool_token_limits,
+            llm=llm,
+        )
+        loop = AgentLoop(params, llm=llm, tools=tools, composer=composer)
+
+        response = loop.run(AgentRequest(user_input="读文件"))
+        self.assertEqual(response.stop_reason, StopReason.FINAL_ANSWER)
+        observation, = [m for m in llm.calls[1] if m.role == "tool"]
+        self.assertEqual(observation.content, result)
 
     def test_later_turn_user_message_never_dropped(self):
         # 多轮会话中，当前用户输入（被 tool 对顶到中间）始终保留。
@@ -744,7 +765,7 @@ class InTurnComposeTest(unittest.TestCase):
         params = AgentParams(cwd=str(self.tmp.name), max_turns=5)
         loop = AgentLoop(
             params, llm=llm, tools=tools,
-            composer=self._make(max_input=3000, max_tool=10000, max_total=250),
+            composer=self._make(max_input=6000, max_tool=10000, max_total=250),
         )
         loop.run(AgentRequest(user_input="读三个文件"))
         last_turn = llm.calls[-1]
@@ -797,12 +818,28 @@ class WatermarkSummarizeTrimTest(unittest.TestCase):
 
     def test_default_params_match_new_policy(self):
         params = AgentParams()
-        self.assertEqual(params.max_tool_tokens, 2500)
+        self.assertIsNone(params.max_tool_tokens)
         self.assertEqual(params.compact_trigger_ratio, 0.75)
         self.assertEqual(params.compact_target_ratio, 0.30)
         self.assertIsNone(params.max_total_tool_tokens)
-        self.assertEqual(params.tool_token_limits["read_file"], 3500)
-        self.assertEqual(params.tool_token_limits["git_diff"], 3500)
+        self.assertEqual(params.tool_token_limits, {})
+
+    def test_latest_tool_result_larger_than_context_uses_remaining_budget(self):
+        c = ContextComposer(max_input_tokens=12000, max_output_tokens=1000)
+        assistant, result = tool_pair("big", "正文 " * 18000 + "结束标记")
+        messages = [
+            Message(role="system", content="system"),
+            Message(role="user", content="读文件"),
+            assistant,
+            result,
+        ]
+        messages = c.recompress(messages, "读文件")
+        self.assertLessEqual(sum(map(count_message_tokens, messages)), c.input_budget)
+        self.assertEqual(messages[1].content, "读文件")
+        self.assertIs(messages[2], assistant)
+        self.assertEqual(messages[3].tool_call_id, result.tool_call_id)
+        self.assertIn("结束标记", messages[3].content)
+        self.assertGreater(count_tokens(messages[3].content), 3500)
 
     def test_below_75_percent_does_not_summarize(self):
         # 低于 75% 高水位 → 零改动直通，不调用摘要 LLM（保护 Prefix Cache）。

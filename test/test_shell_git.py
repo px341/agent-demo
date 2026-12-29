@@ -170,6 +170,15 @@ class GitToolsTest(unittest.TestCase):
         self.assertIn("@@", out)
         self.assertIn("已裁剪", out)
 
+    def test_git_diff_without_budget_returns_large_diff_in_full(self):
+        self._write("big.txt", "old\n")
+        subprocess.run(["git", "add", "big.txt"], cwd=self.repo, check=True)
+        subprocess.run(["git", "commit", "-qm", "init"], cwd=self.repo, check=True)
+        self._write("big.txt", "".join(f"new line {i}\n" for i in range(2500)))
+        raw = subprocess.check_output(["git", "diff"], cwd=self.repo, text=True)
+
+        self.assertTrue(self.executor.execute("git_diff", {}).endswith(raw))
+
 
 class ClipDiffHunksTest(unittest.TestCase):
     """clip_diff_hunks 单测：hunk 完整保留、预算内原样。"""

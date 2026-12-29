@@ -35,7 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no_compose",
         action="store_true",
-        help="不启用上下文压缩：不裁剪 tool 输出、不丢弃历史",
+        help="禁用上下文压缩，REPL 最多保留 300 条历史消息",
     )
     # 后续要加的其他参数在这里 add_argument(...)
     return parser

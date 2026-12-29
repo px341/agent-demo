@@ -8,12 +8,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from myagent.agent_config import AgentParams
 from myagent.agent_loop import AgentLoop
-from myagent.contracts import AgentRequest, LLMResponse
+from myagent.contracts import AgentRequest, LLMResponse, MemoryStore
 from myagent.environment import (
     build_environment_prompt,
     build_workspace_tree,
@@ -125,6 +126,7 @@ class EnvironmentPromptTest(unittest.TestCase):
             self.assertIn("工作目录（cwd）", prompt)
             self.assertIn(str(root.resolve()), prompt)
             self.assertIn("hello.py", prompt)
+            self.assertRegex(prompt, r"(?m)^- 快照日期：\d{4}-\d{2}-\d{2}$")
             # 占位符全部替换，无残留。
             for placeholder in ("{cwd}", "{os}", "{python_version}",
                                 "{git_repo}", "{now}", "{workspace_tree}"):
@@ -155,17 +157,31 @@ class AgentLoopEnvTest(unittest.TestCase):
         self.assertNotIn("### delete_dir", system.content)
 
     def test_system_prompt_stable_across_runs_for_kv_cache(self):
-        """同一会话多次 run 的 system prompt 逐字节不变（保护 KV Prefix Cache）。"""
-        llm = FakeLLM('{"action": "final", "answer": "好"}')
-        loop = AgentLoop(AgentParams(), llm=llm)
-        loop.run(AgentRequest(user_input="a"))
-        loop.run(AgentRequest(user_input="b"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "initial.py").touch()
+            llm = FakeLLM("好")
+            memory = mock.Mock(spec=MemoryStore)
+            memory.context_block.return_value = "## 跨会话记忆\n\n原来的记忆"
+            params = AgentParams(cwd=tmp)
+            loop = AgentLoop(params, llm=llm, memory=memory)
+            first = loop.run(AgentRequest(user_input="a"))
 
-        system_a = llm.calls[0][0].content
-        system_b = llm.calls[1][0].content
-        self.assertEqual(system_a, system_b)
-        self.assertIn("工作目录（cwd）", system_a)
-        self.assertIn("myagent/", system_a)
+            (root / "new.py").touch()
+            memory.context_block.return_value = "## 跨会话记忆\n\n更新后的记忆"
+            loop.run(AgentRequest(user_input="b", messages=first.messages))
+
+            initial = llm.calls[0][0].content
+            self.assertEqual(llm.calls[1][0].content, initial)
+            self.assertIn("initial.py", initial)
+            self.assertIn("原来的记忆", initial)
+            self.assertNotIn("new.py", initial)
+            memory.context_block.assert_called_once_with()
+
+            AgentLoop(params, llm=llm, memory=memory).run(AgentRequest(user_input="c"))
+            refreshed = llm.calls[2][0].content
+            self.assertIn("new.py", refreshed)
+            self.assertIn("更新后的记忆", refreshed)
 
 
 if __name__ == "__main__":
