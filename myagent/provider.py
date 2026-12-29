@@ -86,6 +86,8 @@ class OpenAICompatibleModelClient:
         }
         if tools:
             kwargs["tools"] = tools
+        if self.agent_params.reasoning_effort is not None:
+            kwargs["reasoning_effort"] = self.agent_params.reasoning_effort
 
         response = self.client.chat.completions.create(**kwargs)
 

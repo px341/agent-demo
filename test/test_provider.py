@@ -69,6 +69,16 @@ def make_client(
 
 
 class ProviderCompleteTest(unittest.TestCase):
+    def test_explicit_effort_applies_to_tool_and_summary_calls_only_when_set(self):
+        client, fake = make_client()
+        messages = [Message(role="user", content="hi")]
+        client.complete(messages)
+        self.assertNotIn("reasoning_effort", fake.kwargs)
+        client.agent_params.reasoning_effort = "low"
+        for tools in ([{"type": "function"}], None):
+            client.complete(messages, tools=tools)
+            self.assertEqual(fake.kwargs["reasoning_effort"], "low")
+
     def test_message_mapping(self):
         client, fake = make_client()
         messages = [

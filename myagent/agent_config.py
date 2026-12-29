@@ -58,6 +58,9 @@ class AgentParams:
     # system_prompt 的路径
     prompt_dir: str = PROMPT_DIR
 
+    # 仅在显式指定时传给兼容接口。主循环和摘要共用同一个客户端。
+    reasoning_effort: str | None = None
+
 
 Role = Literal[
     "system",

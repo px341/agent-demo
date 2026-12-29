@@ -3,7 +3,7 @@
 输入 / 输出契约见 contracts.py。模型输出走 OpenAI 原生 tool_calls 协议：
 每轮 ``llm.complete(messages, tools=...)`` 返回结构化 ``LLMResponse``，
 主循环按 ``tool_calls`` 执行（并行多调用一次执行），结果以 role=tool
-消息回灌；无 tool_calls 的轮即最终答案。
+消息回灌；无 tool_calls 时默认收尾，也可选择在收尾前复核一次。
 
 依赖通过 Protocol 注入：
 
@@ -48,6 +48,7 @@ def step_to_messages(step: StepRecord) -> list[Message]:
       每个声明都配一条 role=tool 消息（OpenAI 兼容 API 要求 tool 消息
       必须配对前置 assistant 消息的 tool_calls 声明，缺配对会 400）。
       未执行（skipped）的调用生成占位错误文本，保证无孤儿声明；
+    - 复核轮：assistant 草稿 + user 复核请求；
     - 最终答案轮：仅 assistant 消息（text 即答案）。
 
     tool 消息把 error_type / partial 放进 metadata，供 memory 存档
@@ -55,13 +56,16 @@ def step_to_messages(step: StepRecord) -> list[Message]:
     """
 
     if not step.tool_calls:
-        return [
+        messages = [
             Message(
                 role="assistant",
                 content=step.raw_output,
                 metadata=dict(step.assistant_metadata),
             )
         ]
+        if step.review_prompt:
+            messages.append(Message(role="user", content=step.review_prompt))
+        return messages
 
     outcomes = step.outcomes or []
     tool_messages: list[Message] = []
@@ -181,7 +185,7 @@ class AgentLoop:
         1. ``llm.complete(messages, tools=...)`` 得到结构化返回；
         2. 有 ``tool_calls`` → 循环执行全部（并行，审批用 request_batch），
            观察结果以 role=tool 回灌，进入下一轮；
-        3. 无 ``tool_calls`` → ``text`` 即最终答案，正常返回；
+        3. 无 ``tool_calls`` → 可选复核一次，否则返回最终答案；
         4. 超过 max_turns → 以 MAX_TURNS 收口；
         5. LLM 异常 → 以 ERROR 收口。
         """
@@ -210,6 +214,7 @@ class AgentLoop:
 
         steps: list[StepRecord] = []
         tool_calls = 0
+        review_prompt = request.review_prompt
 
         for turn in range(1, max_turns + 1):
             # 每轮发给 LLM 前重新检查整体水位，将刚追加的工具结果纳入预算。
@@ -240,15 +245,20 @@ class AgentLoop:
                     record_usage(result.prompt_tokens, len(messages))
 
             if not result.tool_calls:
-                # 无工具调用 = 本轮即最终答案。
+                # 复核与工具调用共用原有轮数上限，最后一轮直接交付已有答案。
+                review = review_prompt if turn < max_turns else None
                 final_step = StepRecord(
                     turn=turn,
                     raw_output=result.text,
-                    final_answer=result.text,
+                    final_answer=None if review else result.text,
                     assistant_metadata=result.metadata,
+                    review_prompt=review,
                 )
                 steps.append(final_step)
                 messages.extend(step_to_messages(final_step))
+                if review:
+                    review_prompt = None
+                    continue
                 return AgentResponse(
                     final_answer=result.text,
                     stop_reason=StopReason.FINAL_ANSWER,

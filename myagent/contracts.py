@@ -26,7 +26,7 @@ class LLMClient(Protocol):
     ``complete()`` 接收完整消息列表与工具描述（OpenAI 格式），返回结构化
     ``LLMResponse``：
     - 有 ``tool_calls`` → 模型请求调用工具（主循环执行后回灌）；
-    - 无 ``tool_calls`` → ``text`` 即最终答案。
+    - 无 ``tool_calls`` → ``text`` 默认作为最终答案，可按请求复核一次。
     metadata（如 DeepSeek thinking mode 的 reasoning_content）由主循环
     随 assistant 消息回传，保证多轮调用合法。
     """
@@ -44,7 +44,7 @@ class LLMClient(Protocol):
 class LLMResponse:
     """模型一次调用的结构化返回。
 
-    - ``text``：模型输出的文本内容（无 tool_calls 时为最终答案）；
+    - ``text``：模型输出的文本内容，可能是草稿或最终答案；
     - ``tool_calls``：OpenAI 原生工具调用数组
       ``[{"id", "type", "function": {"name", "arguments"}}]``；空表示未调用工具；
     - ``metadata``：需要随 assistant 消息原样回传的附加字段
@@ -172,6 +172,9 @@ class AgentRequest:
     #: 本次请求的轮数上限；None 时使用 AgentParams.max_turns。
     max_turns: int | None = None
 
+    #: 如有剩余轮次，在首次准备收尾时追加一次复核请求。默认直接收尾。
+    review_prompt: str | None = None
+
 
 class StopReason(str, Enum):
     """主循环结束原因。"""
@@ -221,13 +224,13 @@ class StepRecord:
     #: 从 1 开始的推理轮数。
     turn: int
 
-    #: 模型原始输出文本（无 tool_calls 时为最终答案，即 raw_text）。
+    #: 模型原始输出文本，包括待复核的草稿。
     raw_output: str
 
-    #: 本轮模型请求的工具调用（OpenAI 原生结构）；空表示本轮即最终答案。
+    #: 本轮模型请求的工具调用（OpenAI 原生结构）。
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
-    #: 无 tool_calls 时的最终答案文本；None 表示本轮调用了工具。
+    #: 最终答案文本。工具轮和待复核的草稿均为 None。
     final_answer: str | None = None
 
     #: 工具执行结果文本列表（与 tool_calls 一一对应）；无工具轮为空。
@@ -239,6 +242,9 @@ class StepRecord:
     #: 本轮 assistant 消息的附加元数据（如 reasoning_content），
     #: 历史重建时随 assistant 消息回传。
     assistant_metadata: dict[str, Any] = field(default_factory=dict)
+
+    #: 草稿之后追加的复核请求，供重建消息时保留原始顺序。
+    review_prompt: str | None = None
 
 
 @dataclass(slots=True)

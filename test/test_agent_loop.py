@@ -82,6 +82,40 @@ def make_loop(
 
 
 class AgentLoopTest(unittest.TestCase):
+    def test_review_once_can_resume_tools_and_rebuild_messages(self):
+        llm = FakeLLM([
+            LLMResponse(text="draft", metadata={"id": "first"}),
+            LLMResponse(text="", tool_calls=[tc("git_diff", {})]),
+            "corrected",
+        ])
+        loop = make_loop(llm, tools=FakeTools("actual diff"))
+        request = AgentRequest("repair", max_turns=4, review_prompt="check another case")
+        response = loop.run(request)
+        self.assertEqual(response.stop_reason, StopReason.FINAL_ANSWER)
+        self.assertEqual(response.final_answer, "corrected")
+        self.assertEqual((response.turns_used, response.tool_calls), (3, 1))
+        self.assertIsNone(response.steps[0].final_answer)
+        self.assertEqual(llm.calls[1][0][-2:], [
+            Message(role="assistant", content="draft", metadata={"id": "first"}),
+            Message(role="user", content="check another case"),
+        ])
+        rebuilt = [msg for step in response.steps for msg in step_to_messages(step)]
+        self.assertEqual(response.messages[1:], rebuilt)
+        self.assertEqual(request.review_prompt, "check another case")
+
+    def test_review_never_overruns_turn_budget_or_discards_last_answer(self):
+        llm = FakeLLM(["ready"])
+        response = make_loop(llm).run(AgentRequest("repair", max_turns=1, review_prompt="check"))
+        self.assertEqual(response.final_answer, "ready")
+        self.assertIsNone(response.steps[0].review_prompt)
+        self.assertEqual(len(llm.calls), 1)
+
+    def test_review_is_per_request(self):
+        llm = FakeLLM(["draft", "reviewed", "direct"])
+        loop = make_loop(llm)
+        self.assertEqual(loop.run(AgentRequest("one", review_prompt="review")).final_answer, "reviewed")
+        self.assertEqual(loop.run(AgentRequest("two")).final_answer, "direct")
+
     def test_final_answer_direct(self):
         llm = FakeLLM(["42"])
         loop = make_loop(llm)
