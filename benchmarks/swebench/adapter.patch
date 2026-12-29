@@ -1,0 +1,65 @@
+diff --git a/myagent/benchmark_container.py b/myagent/benchmark_container.py
+index 8c7fbde..c7b8341 100644
+--- a/myagent/benchmark_container.py
++++ b/myagent/benchmark_container.py
+@@ -151,9 +151,14 @@ class DockerSandbox:
+                 raise RecoverableTimeout(result["message"])
+             if result.get("error"):
+                 raise ValidationError(result["message"])
++            output = result["output"]
++            if name != "capture_patch" and len(output) > 16000:
++                # The exit summary and the relevant traceback often come last.
++                skipped = len(output) - 16000
++                output = output[:6000] + f"\n[... {skipped} characters omitted ...]\n" + output[-10000:]
+             if result.get("exit_code"):
+-                raise CommandError(f"Exit {result['exit_code']}: {result['output'][:8000]}")
+-            return result["output"] if name == "capture_patch" else result["output"][:16000]
++                raise CommandError(f"Exit {result['exit_code']}: {output}")
++            return output
+         except RecoverableTimeout as exc:
+             self.timeouts += 1
+             if self.timeouts > self.max_timeout_recoveries:
+diff --git a/myagent/sandbox_runner.py b/myagent/sandbox_runner.py
+index 0ff28c2..eaf51c2 100644
+--- a/myagent/sandbox_runner.py
++++ b/myagent/sandbox_runner.py
+@@ -57,7 +57,7 @@ def patch(timeout, base):
+ 
+ def dispatch(name, args, timeout):
+     if name == "run_shell":
+-        return command(["/bin/bash", "--noprofile", "--norc", "-c", args["command"]], timeout)
++        return command(["/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", args["command"]], timeout)
+     if name == "capture_patch":
+         return patch(timeout, args["base"])
+     if name in {"git_status", "git_diff", "git_apply_patch"}:
+diff --git a/myagent/swebench.py b/myagent/swebench.py
+index dcfc735..e9ddfec 100644
+--- a/myagent/swebench.py
++++ b/myagent/swebench.py
+@@ -211,6 +211,8 @@ def run_instance(
+     sandbox=None,
+     instance_seconds: float = 1800,
+     structured_verification: bool = False,
++    system_prompt: str | None = None,
++    review_prompt: str | None = None,
+ ) -> tuple[dict[str, str], AgentResponse]:
+     """Run one isolated instance and return an official prediction record."""
+     if sandbox is None:
+@@ -239,6 +241,8 @@ def run_instance(
+         summary_max_tokens=params.summary_max_tokens,
+     )
+     loop = AgentLoop(params, llm=llm, tools=sandbox, composer=composer)
++    if system_prompt:
++        loop.system_prompt = system_prompt
+     task = TASK_TEMPLATE.format(problem_statement=instance["problem_statement"])
+     if structured_verification:
+         raise ValueError("This main snapshot has no structured completion validator")
+@@ -283,7 +287,7 @@ print(json.dumps({
+             override.object(agent_loop, "to_openai_tools", benchmark_schema),
+             override.object(agent_loop, "build_environment_prompt", container_environment),
+         ):
+-            response = loop.run(AgentRequest(user_input=task))
++            response = loop.run(AgentRequest(user_input=task, review_prompt=review_prompt))
+         candidate_patch = sandbox.capture_patch()
+     finally:
+         sandbox.close()

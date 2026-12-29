@@ -1,0 +1,134 @@
+diff --git a/myagent/swebench.py b/myagent/swebench.py
+--- a/myagent/swebench.py
++++ b/myagent/swebench.py
+@@ -15,8 +15,10 @@
+ import subprocess
+ import sys
+ from pathlib import Path
++from unittest.mock import patch as override
+ from typing import Any, Iterable
+ 
++from . import agent_loop, environment as agent_environment
+ from .agent_config import AgentParams
+ from .agent_loop import AgentLoop
+ from .context import ContextComposer
+@@ -151,6 +153,7 @@
+     environment: dict | None = None,
+     sandbox=None,
+     instance_seconds: float = 1800,
++    structured_verification: bool = False,
+ ) -> tuple[dict[str, str], AgentResponse]:
+     """Run one isolated instance and return an official prediction record."""
+     if sandbox is None:
+@@ -163,54 +166,75 @@
+         max_output_tokens=max_output_tokens,
+         tool_timeout=tool_timeout,
+     )
+-    loop = AgentLoop(
+-        params,
++    composer = ContextComposer(
++        max_input_tokens=params.max_input_tokens,
++        max_output_tokens=params.max_output_tokens,
++        max_tool_tokens=params.max_tool_tokens,
++        max_total_tool_tokens=params.max_total_tool_tokens,
++        tool_token_limits=params.tool_token_limits,
+         llm=llm,
+-        tools=sandbox,
+-        tools_schema=benchmark_schema,
+-        environment_prompt=f"Offline task container. Working directory: /testbed. Environment check: {sandbox.preflight}",
+-        # No approval gate: the checkout is created solely for this instance.
+-        approval_gate=None,
+-        composer=ContextComposer(
+-            max_input_tokens=params.max_input_tokens,
+-            max_output_tokens=params.max_output_tokens,
+-            max_tool_tokens=params.max_tool_tokens,
+-            max_total_tool_tokens=params.max_total_tool_tokens,
+-        ),
++        prompts_dir=params.prompt_dir,
++        overflow_dir=checkout / ".storage" / "tool_outputs",
++        compact_trigger_ratio=params.compact_trigger_ratio,
++        compact_target_ratio=params.compact_target_ratio,
++        keep_recent_groups=params.keep_recent_groups,
++        recent_budget_ratio=params.recent_budget_ratio,
++        summary_max_tokens=params.summary_max_tokens,
+     )
+-    loop.system_prompt = "You are a coding agent. Use the supplied container tools to implement and verify the issue. All tool actions are authorized inside the disposable task container."
++    loop = AgentLoop(params, llm=llm, tools=sandbox, composer=composer)
+     task = TASK_TEMPLATE.format(problem_statement=instance["problem_statement"])
++    if structured_verification:
++        raise ValueError("This main snapshot has no structured completion validator")
++
++    def container_environment(prompt_dir, cwd):
++        probe = """
++import datetime
++import json
++import os
++import platform
++import subprocess
++import time
++
++os.environ["TZ"] = "Asia/Shanghai"
++time.tzset()
++git_branch = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"]).decode().strip()
++print(json.dumps({
++    "cwd": os.getcwd(),
++    "os": platform.system() + " " + platform.release(),
++    "python_version": platform.python_version(),
++    "git_repo": "是（当前分支 " + git_branch + "）",
++    "now": datetime.datetime.now().strftime("%Y-%m-%d"),
++}))
++"""
++        result = sandbox.container.exec_run([sandbox.spec["python"], "-c", probe], workdir="/testbed")
++        if result.exit_code:
++            raise RuntimeError(result.output.decode(errors="replace"))
++        info = json.loads(result.output)
++        info["max_depth"] = agent_environment.DEFAULT_MAX_DEPTH
++        # The isolated /testbed is populated solely from this tracked base checkout.
++        workspace_tree = agent_environment.build_workspace_tree(checkout)
++        with (
++            override.object(agent_environment, "collect_environment_info", return_value=info),
++            override.object(agent_environment, "build_workspace_tree", return_value=workspace_tree),
++        ):
++            return agent_environment.build_environment_prompt(prompt_dir, cwd)
++
+     try:
+         from .benchmark_checks import isolation_check
+         isolation_check(sandbox)
+-        response = loop.run(AgentRequest(user_input=task))
+-        from .errors import ToolError
+-        try:
+-            response.verification["git_status"] = sandbox.execute("git_status", {})
+-            response.verification["git_diff"] = sandbox.execute("git_diff", {})
+-            test_observations = []
+-            for step in response.steps:
+-                for index, call in enumerate(step.tool_calls):
+-                    function = call["function"]
+-                    arguments = json.loads(function["arguments"] or "{}")
+-                    if function["name"] == "run_shell" and re.search(r"\bpytest\b|\bunittest\b|runtests\.py", arguments.get("command", "")):
+-                        test_observations.append({"command": arguments["command"],
+-                                                  "result": step.observations[index]})
+-            response.verification["agent_test_runs"] = test_observations
+-            smoke_command = getattr(sandbox, "spec", {}).get("smoke_command")
+-            if not test_observations and smoke_command:
+-                response.verification["fallback_test_command"] = smoke_command
+-                response.verification["fallback_test_result"] = sandbox.execute("run_shell", {"command": smoke_command})
+-        except ToolError as exc:
+-            response.verification["error"] = str(exc)
+-        patch = sandbox.capture_patch()
++        with (
++            override.object(agent_loop, "to_openai_tools", benchmark_schema),
++            override.object(agent_loop, "build_environment_prompt", container_environment),
++        ):
++            response = loop.run(AgentRequest(user_input=task))
++        candidate_patch = sandbox.capture_patch()
+     finally:
+         sandbox.close()
+     model_name = getattr(llm, "model", llm.__class__.__name__)
+     prediction = {
+         "instance_id": str(instance["instance_id"]),
+         "model_name_or_path": str(model_name),
+-        "model_patch": patch,
++        "model_patch": candidate_patch,
+     }
+     return prediction, response
+ 
