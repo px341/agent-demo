@@ -5,7 +5,7 @@
   :func:`myagent.memory.archive.extract_files_changed` 机械提取，本地组装成
   完整 JSON 契约写盘。LLM 输出无法解析时**降级**保存（保留原始输出，
   不抛异常、不重试——同一输出重提无意义）；
-- :func:`aggregate`：把全部单会话摘要交 LLM 全量重写 ``summary.md``；
+- :func:`aggregate`：将移出窗口的摘要分批并入 ``summary.md``；
   输出本身即 markdown，不二次解析。LLM 调用异常向上抛，由 manager
   走 failed/retry 状态机。
 """
@@ -178,22 +178,34 @@ class Summarizer:
             }
         return _render_summary_markdown(session_id, payload)
 
-    def aggregate(self, summaries: list[str]) -> str:
-        """跨会话聚合：所有单会话摘要 → summary.md 完整内容。"""
+    def aggregate(self, summaries: list[str], *, previous: str = "") -> str:
+        """在上次成功的长期记忆上追加较早会话。积压超过输入限制时分批滚动合并。"""
         if not summaries:
-            return ""
-        body = "\n\n---\n\n".join(summaries)
-        if len(body) > self.max_transcript_chars:
-            body = body[: self.max_transcript_chars] + "\n…（已截断）"
-        system_prompt = self._load_prompt("summary_aggregate_prompt.md")
-        try:
-            result = self.llm.complete(
-                [
-                    Message(role="system", content=system_prompt),
+            return previous
+        prompt = self._load_prompt("summary_aggregate_prompt.md")
+        pending = "\n\n---\n\n".join(summaries)
+        while pending:
+            prefix = f"已有长期记忆：\n{previous}\n\n" if previous else ""
+            prefix += "本批移出近期窗口的会话摘要（从旧到新）：\n"
+            room = self.max_transcript_chars - len(prefix)
+            if room <= 0:
+                raise SummarizeError("长期记忆过长，无法容纳新的会话摘要")
+            # 优先沿会话边界分批。单份摘要过长时分片，不能默默丢弃末尾。
+            end = min(room, len(pending))
+            if end < len(pending):
+                boundary = pending.rfind("\n\n---\n\n", 0, end)
+                if boundary > 0:
+                    end = boundary
+            body = prefix + pending[:end]
+            pending = pending[end:].removeprefix("\n\n---\n\n")
+            try:
+                result = self.llm.complete([
+                    Message(role="system", content=prompt),
                     Message(role="user", content=body),
-                ]
-            )
-        except Exception as exc:
-            raise SummarizeError(f"跨会话聚合 LLM 调用失败：{exc}") from exc
-        text = _strip_code_fence(result.text or "").strip()
-        return text if text else "（聚合摘要为空）"
+                ])
+            except Exception as exc:
+                raise SummarizeError(f"跨会话聚合 LLM 调用失败：{exc}") from exc
+            previous = _strip_code_fence(result.text or "").strip()
+            if not previous:
+                raise SummarizeError("跨会话聚合返回空文本")
+        return previous

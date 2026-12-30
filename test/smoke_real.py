@@ -50,8 +50,8 @@ def run_case(
 
 
 def run_memory_case() -> None:
-    """记忆链路：真实 LLM 单会话摘要提取 → 跨会话聚合 → 注入 system prompt。"""
-    print("\n===== 记忆链路（单会话摘要 → 聚合 → 注入） =====")
+    """记忆链路：真实 LLM 单会话摘要提取 → 直接注入 system prompt。"""
+    print("\n===== 记忆链路（单会话摘要 → 直接注入） =====")
     client = OpenAICompatibleModelClient(AgentParams(cwd=".", max_turns=5))
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -78,8 +78,8 @@ def run_memory_case() -> None:
                 mgr.append_message(message)
         mgr.close_session()
 
-        # 2) sweep：真实调用 LLM 做单会话摘要 + 跨会话聚合。
-        print("→ sweep()：真实 LLM 提取单会话摘要 + 聚合 summary.md")
+        # 2) sweep：真实调用 LLM 提取单会话摘要，前三次会话无需聚合。
+        print("→ sweep()：真实 LLM 提取单会话摘要")
         mgr.sweep()
 
         session_jsonl = list(memory_dir.glob("session_*.jsonl"))
@@ -90,7 +90,7 @@ def run_memory_case() -> None:
         if summary_files:
             print(f"--- {summary_files[0].name} ---")
             print(summary_files[0].read_text(encoding="utf-8")[:800])
-        print(f"聚合 summary.md 存在：{aggregate_file.exists()}")
+        print(f"只有一次会话，预期没有长期汇总：{not aggregate_file.exists()}")
         if aggregate_file.exists():
             print(f"--- summary.md（前 600 字符）---")
             print(aggregate_file.read_text(encoding="utf-8")[:600])
@@ -108,9 +108,12 @@ def run_memory_case() -> None:
             print("注入后 final:", resp2.final_answer)
 
         # 4) 幂等验证：再次 sweep 不应重新调 LLM 改摘要（观察 .state done 状态）。
+        before = [f.stat().st_mtime_ns for f in summary_files]
         mgr2.sweep()
-        print("幂等：第二次 sweep 后状态", mgr2._load_state(mgr2.session_id))
-        print("幂等：summary.md mtime 未变 =", aggregate_file.stat().st_mtime if aggregate_file.exists() else "n/a")
+        print("幂等：第二次 sweep 后状态", mgr2._load_state(mgr.session_id))
+        print("幂等：单会话摘要未重写 =", bool(before) and before == [
+            f.stat().st_mtime_ns for f in summary_files
+        ])
 
 
 if __name__ == "__main__":

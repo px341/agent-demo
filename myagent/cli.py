@@ -58,12 +58,12 @@ def main() -> int:
     # 每次工具调用前经命令行审批闸门询问用户 y/n。
     client = OpenAICompatibleModelClient(agent_params)
 
-    # 记忆：--no_memory 禁用；否则创建记忆管理器（会话存档 + 聚合摘要注入）。
+    # 记忆：--no_memory 禁用；否则创建记忆管理器（会话存档 + 近期与长期记忆注入）。
     memory = None
     if not args.no_memory:
         memory = MemoryManager(memory_dir=agent_params.memory_dir, llm=client)
         # 启动扫描：汇总上次启动前结束的历史会话（mtime 水位线幂等，
-        # 失败自动重试），产出跨会话 summary.md 供本轮注入。
+        # 失败自动重试），保留最近三份独立摘要，增量汇总更早会话。
         _sweep_memory(memory)
 
     # 上下文压缩：启用 75%/30% 双水位线，复用 LLM 客户端生成增量摘要。

@@ -101,7 +101,7 @@ print(response.final_answer or response.error)
 |---|---|
 | `.env.llm` | 接口凭据和模型配置。仅在本地维护。 |
 | `memories/session_*.jsonl` | 启用记忆时按会话写入的脱敏消息。启动时可能调用模型汇总历史会话。 |
-| `memories/.state/`、`memories/*.summary.md`、`memories/summary.md` | 汇总进度、单次摘要和跨会话摘要。默认最多注入 4,000 个字符。 |
+| `memories/.state/`、`memories/*.summary.md`、`memories/summary.md` | 直接注入最近 3 份单会话摘要，移出窗口的摘要增量并入长期汇总。记忆正文默认共用 4,000 个字符。 |
 | `.storage/tool_outputs/` | 工作目录下可能保存的被裁剪工具原文。该目录与记忆开关相互独立。 |
 
 ## 测试

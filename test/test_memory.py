@@ -41,7 +41,6 @@ from myagent.memory.manager import (
     STATUS_FAILED,
     STATUS_OPEN,
     MemoryManager,
-    _sha256,
 )
 from myagent.memory.summarizer import (
     SummarizeError,
@@ -255,7 +254,6 @@ class SummaryWriteTest(unittest.TestCase):
     def test_summary_writes_full_contract(self):
         llm = FakeLLM([
             '{"rollout_summary": "创建了 a.py", "raw_memory": "项目约定：目录勿放根路径"}',
-            "# 跨会话记忆\n\n聚合内容",
         ])
         mgr = make_manager(self.tmp, llm=llm)
         mgr.append_message(Message(role="user", content="帮我建个 a.py"))
@@ -285,7 +283,7 @@ class SummaryWriteTest(unittest.TestCase):
 
 
 class SweepStateMachineTest(unittest.TestCase):
-    """水位线状态机：closed 无条件、done 幂等、open 静止阈值、retry 上限。"""
+    """水位线状态机：closed 按修改时间、done 幂等、open 静止阈值、retry 上限。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -300,22 +298,22 @@ class SweepStateMachineTest(unittest.TestCase):
         return mgr
 
     def test_closed_session_is_processed(self):
-        llm = FakeLLM(['{"rollout_summary": "s1", "raw_memory": "m1"}', "# 聚合"])
+        llm = FakeLLM(['{"rollout_summary": "s1", "raw_memory": "m1"}'])
         mgr = self._ready_manager(llm=llm)
         mgr.sweep()
-        # 1 次单会话提取 + 1 次跨会话聚合。
-        self.assertEqual(len(llm.calls), 2)
+        # 只有一次提取，尚无会话移出近期窗口。
+        self.assertEqual(len(llm.calls), 1)
         self.assertTrue(summary_payload_path(self.tmp, mgr.session_id).is_file())
         state = mgr._load_state(mgr.session_id)
         self.assertEqual(state["status"], STATUS_DONE)
 
     def test_done_session_skipped_when_unchanged(self):
-        llm = FakeLLM(['{"rollout_summary": "s1", "raw_memory": "m1"}', "# 聚合"])
+        llm = FakeLLM(['{"rollout_summary": "s1", "raw_memory": "m1"}'])
         mgr = self._ready_manager(llm=llm)
         mgr.sweep()
-        self.assertEqual(len(llm.calls), 2)
+        self.assertEqual(len(llm.calls), 1)
         mgr.sweep()  # 幂等：mtime 未变、摘要未变 → 跳过，零调用
-        self.assertEqual(len(llm.calls), 2)
+        self.assertEqual(len(llm.calls), 1)
 
     def test_open_session_skipped_when_fresh(self):
         llm = FakeLLM(['{"rollout_summary": "s1", "raw_memory": "m1"}'])
@@ -333,11 +331,11 @@ class SweepStateMachineTest(unittest.TestCase):
             {"status": STATUS_FAILED, "retry": 1, "archive_mtime": 1.0},
         )
         # retry=1 < 3 → 再次尝试，这次成功。
-        good = FakeLLM(['{"rollout_summary": "ok", "raw_memory": "m"}', "# 聚合"])
+        good = FakeLLM(['{"rollout_summary": "ok", "raw_memory": "m"}'])
         mgr2 = make_manager(self.tmp, llm=good, idle_threshold=0)
         mgr2.session_id = mgr.session_id
         mgr2.sweep()
-        self.assertEqual(len(good.calls), 2)  # extract + aggregate
+        self.assertEqual(len(good.calls), 1)  # 近期会话只提取
         state = mgr2._load_state(mgr.session_id)
         self.assertEqual(state["status"], STATUS_DONE)
         self.assertEqual(state["retry"], 0)
@@ -367,17 +365,17 @@ class SweepStateMachineTest(unittest.TestCase):
 
     def test_done_session_reprocessed_when_archive_modified(self):
         llm = FakeLLM([
-            '{"rollout_summary": "s1", "raw_memory": "m1"}', "# 聚合",
-            '{"rollout_summary": "s1+", "raw_memory": "m2"}', "# 聚合2",
+            '{"rollout_summary": "s1", "raw_memory": "m1"}',
+            '{"rollout_summary": "s1+", "raw_memory": "m2"}',
         ])
         mgr = self._ready_manager(llm=llm)
         mgr.sweep()
-        self.assertEqual(len(llm.calls), 2)
+        self.assertEqual(len(llm.calls), 1)
         # 追加新消息 → mtime 变化 → 重新汇总。
         mgr.append_message(Message(role="user", content="补充"))
         mgr.close_session()
         mgr.sweep()
-        self.assertEqual(len(llm.calls), 4)
+        self.assertEqual(len(llm.calls), 2)
         self.assertEqual(mgr._load_state(mgr.session_id)["status"], STATUS_DONE)
 
     def test_reopen_closed_session_without_new_content_skips_llm(self):
@@ -388,12 +386,12 @@ class SweepStateMachineTest(unittest.TestCase):
         做 extract（内容没变，输出相同，钱照烧）。
         """
         llm = FakeLLM([
-            '{"rollout_summary": "s1", "raw_memory": "m1"}', "# 聚合",
-            '{"rollout_summary": "s1+", "raw_memory": "m2"}', "# 聚合2",
+            '{"rollout_summary": "s1", "raw_memory": "m1"}',
+            '{"rollout_summary": "s1+", "raw_memory": "m2"}',
         ])
         mgr = self._ready_manager(llm=llm)
         mgr.sweep()
-        self.assertEqual(len(llm.calls), 2)
+        self.assertEqual(len(llm.calls), 1)
 
         # 模拟「重新进入旧会话」：close_session 只把 status 写回 closed，
         # 不追加任何消息 → JSONL mtime 未变。
@@ -404,7 +402,7 @@ class SweepStateMachineTest(unittest.TestCase):
         mgr2.session_id = mgr.session_id
         mgr2.sweep()
         # 内容未变 → 跳过，零新增调用。
-        self.assertEqual(len(llm.calls), 2)
+        self.assertEqual(len(llm.calls), 1)
 
         # 但若重新进入后确实说了话（mtime 变化），内容驱动仍应重新汇总。
         mgr.append_message(Message(role="user", content="我又回来了"))
@@ -412,10 +410,10 @@ class SweepStateMachineTest(unittest.TestCase):
         mgr3 = make_manager(self.tmp, llm=llm, idle_threshold=0)
         mgr3.session_id = mgr.session_id
         mgr3.sweep()
-        self.assertEqual(len(llm.calls), 4)
+        self.assertEqual(len(llm.calls), 2)
 
     def test_open_idle_session_processed(self):
-        llm = FakeLLM(['{"rollout_summary": "s", "raw_memory": "m"}', "# 聚合"])
+        llm = FakeLLM(['{"rollout_summary": "s", "raw_memory": "m"}'])
         mgr = make_manager(self.tmp, llm=llm, idle_threshold=100000)
         mgr.append_message(Message(role="user", content="x"))
         # 把 jsonl mtime 拨到 100001 秒前，模拟进程被杀后的陈旧 open 会话。
@@ -423,7 +421,7 @@ class SweepStateMachineTest(unittest.TestCase):
         old = datetime.now().timestamp() - 100001
         os.utime(path, (old, old))
         mgr.sweep()
-        self.assertEqual(len(llm.calls), 2)
+        self.assertEqual(len(llm.calls), 1)
         self.assertEqual(mgr._load_state(mgr.session_id)["status"], STATUS_DONE)
 
     def test_failed_retry_increments_on_real_exception(self):
@@ -474,21 +472,22 @@ class SweepStateMachineTest(unittest.TestCase):
         shutil.rmtree(self.tmp / "memories")
         mgr.sweep()  # 不抛异常
 
-    def test_multi_session_sweep_aggregates_all(self):
+    def test_two_recent_sessions_are_read_directly(self):
         llm = FakeLLM([
             '{"rollout_summary": "s1", "raw_memory": "m1"}',
             '{"rollout_summary": "s2", "raw_memory": "m2"}',
-            "# 跨会话记忆（两个会话）",
         ])
         for sid in ("session_a", "session_b"):
             m = make_manager(self.tmp, llm=llm, session_id=sid)
             m.append_message(Message(role="user", content=f"内容 {sid}"))
             m.close_session()
         # 新 manager 扫描两个会话。
-        MemoryManager(memory_dir=self.tmp / "memories", llm=llm).sweep()
-        self.assertEqual(len(llm.calls), 3)
-        summary = (self.tmp / "memories" / "summary.md").read_text(encoding="utf-8")
-        self.assertIn("跨会话记忆", summary)
+        mgr = make_manager(self.tmp, llm=llm)
+        mgr.sweep()
+        self.assertEqual(len(llm.calls), 2)
+        self.assertFalse((mgr.memory_dir / "summary.md").exists())
+        block = mgr.context_block()
+        self.assertLess(block.index("m2"), block.index("m1"))
 
     def test_corrupt_state_file_treated_as_empty(self):
         state_dir = self.tmp / "memories" / ".state"
@@ -499,44 +498,200 @@ class SweepStateMachineTest(unittest.TestCase):
 
 
 class AggregateTest(unittest.TestCase):
-    """跨会话聚合：内容变化才重写，无变化零调用。"""
+    """最近三份直读，移出窗口的摘要按批次增量合并。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
+        self.llm = FakeLLM()
+        self.mgr = make_manager(self.tmp, llm=self.llm)
+        self.output = self.mgr.memory_dir / "summary.md"
 
-    def _complete_session(self, mgr: MemoryManager, llm: FakeLLM) -> None:
-        mgr.append_message(Message(role="user", content="x"))
-        mgr.close_session()
-        mgr.sweep()
+    def _add(self, names):
+        for name in names:
+            path = summary_payload_path(self.tmp, f"session_{name}")
+            path.write_text(f"fact-{name}", encoding="utf-8")
 
-    def test_aggregate_writes_summary_and_is_idempotent(self):
-        llm = FakeLLM([
-            '{"rollout_summary": "s1", "raw_memory": "m1"}',  # extract
-            "# 跨会话记忆\n\n做过 X。",                          # aggregate
-        ])
-        mgr = make_manager(self.tmp, llm=llm)
-        self._complete_session(mgr, llm)
-        summary_file = self.tmp / "memories" / "summary.md"
-        self.assertTrue(summary_file.is_file())
-        self.assertIn("做过 X", summary_file.read_text(encoding="utf-8"))
-        # 第二次 sweep：摘要没变 → 聚合幂等，不再调 LLM。
-        mgr.sweep()
-        self.assertEqual(len(llm.calls), 2)
+    def _sweep(self, *outputs):
+        self.llm.outputs.extend(outputs)
+        self.mgr.sweep()
 
-    def test_aggregate_error_recorded_for_retry(self):
-        failing = FakeLLM()
-        mgr = make_manager(self.tmp, llm=failing)
-        mgr._save_state(mgr.session_id, {"status": STATUS_DONE, "archive_mtime": 1.0})
-        # 直接放一个单会话摘要文件，触发聚合。
-        (self.tmp / "memories" / f"{mgr.session_id}.summary.md").write_text(
-            "# 会话摘要", encoding="utf-8"
-        )
-        mgr.sweep()
-        manifest = mgr._load_manifest()
-        self.assertIsNotNone(manifest.get("aggregate_error"))
-        self.assertFalse((self.tmp / "memories" / "summary.md").exists())
+    def test_window_slides_across_restarts(self):
+        self._add("abc")
+        self._sweep()
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.llm.calls, [])
+        self._add("d")
+        self._sweep("old-1")
+        self.assertEqual(len(self.llm.calls), 1)
+        self.assertIn("fact-a", self.llm.calls[0][1].content)
+        for name in "bcd":
+            self.assertNotIn(f"fact-{name}", self.llm.calls[0][1].content)
+
+        self._add("e")
+        self.mgr = make_manager(self.tmp, llm=self.llm)
+        self._sweep("old-2")
+        body = self.llm.calls[1][1].content
+        self.assertIn("old-1", body)
+        self.assertIn("fact-b", body)
+        for name in "acde":
+            self.assertNotIn(f"fact-{name}", body)
+        block = self.mgr.context_block()
+        self.assertIn("old-2", block)
+        for name in "cde":
+            self.assertEqual(block.count(f"fact-{name}"), 1)
+        self.assertNotIn("fact-b", block)
+        self._sweep()
+        self.assertEqual(len(self.llm.calls), 2)
+
+    def test_five_real_archives_inject_only_recent_and_long_term_into_loop(self):
+        for name in "abcde":
+            mgr = make_manager(self.tmp, llm=self.llm, session_id=f"session_{name}")
+            mgr.append_message(Message(role="user", content=f"request-{name}"))
+            mgr.close_session()
+            self.llm.outputs.append(json.dumps({"rollout_summary": f"fact-{name}"}))
+            if name in "de":
+                self.llm.outputs.append("long-" + name)
+            mgr.sweep()
+        self.assertEqual(len(self.llm.calls), 7)
+        self.assertIn("long-d", self.llm.calls[-1][1].content)
+        self.assertIn("fact-b", self.llm.calls[-1][1].content)
+        llm = FakeLLM(["ok"])
+        loop = AgentLoop(AgentParams(cwd=str(self.tmp)), llm=llm, memory=self.mgr)
+        loop.run(AgentRequest(user_input="next"))
+        system = llm.calls[0][0].content
+        for value in ("fact-c", "fact-d", "fact-e", "long-e"):
+            self.assertEqual(system.count(value), 1)
+        for value in ("fact-a", "fact-b", "long-d"):
+            self.assertNotIn(value, system)
+
+    def test_unmodified_older_summary_not_reread_when_sliding(self):
+        self._add("abcd")
+        self._sweep("first")
+        self._add("e")
+        original = Path.read_text
+
+        def read(path, *args, **kwargs):
+            if path.name == "session_a.summary.md":
+                raise AssertionError("未变化的旧摘要不应重复读取")
+            return original(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", read):
+            self._sweep("second")
+            self.assertIn("second", self.mgr.context_block())
+
+    def test_recent_edit_preserves_order_and_does_not_aggregate(self):
+        self._add("abcd")
+        self._sweep("old")
+        summary_payload_path(self.tmp, "session_b").write_text("revised", encoding="utf-8")
+        self._sweep()
+        block = self.mgr.context_block()
+        self.assertLess(block.index("fact-d"), block.index("revised"))
+        self.assertEqual(len(self.llm.calls), 1)
+
+    def test_legacy_migration_excludes_recent_and_merges_backlog(self):
+        self._add("abcdef")
+        self.output.write_text("legacy-full", encoding="utf-8")
+        self.mgr._save_manifest({"input_sha": "legacy"})
+        self.assertNotIn("legacy-full", self.mgr.context_block())
+        self._sweep("history")
+        body = self.llm.calls[0][1].content
+        self.assertNotIn("legacy-full", body)
+        for name in "abc":
+            self.assertIn(f"fact-{name}", body)
+        for name in "def":
+            self.assertNotIn(f"fact-{name}", body)
+        self._add("gh")
+        self._sweep("updated")
+        self.assertEqual(len(self.llm.calls), 2)
+        body = self.llm.calls[-1][1].content
+        self.assertIn("history", body)
+        self.assertIn("fact-d", body)
+        self.assertIn("fact-e", body)
+        self.assertNotIn("fact-f", body)
+
+    def test_legacy_with_three_sessions_skips_old_full_summary(self):
+        self._add("abc")
+        self.output.write_text("legacy-full", encoding="utf-8")
+        self.mgr._save_manifest({"input_sha": "legacy"})
+        self._sweep()
+        self.assertEqual(self.llm.calls, [])
+        self.assertNotIn("legacy-full", self.mgr.context_block())
+
+    def test_changed_older_input_and_deleted_session_rebuild(self):
+        self._add("abcde")
+        self._sweep("first")
+        path = summary_payload_path(self.tmp, "session_a")
+        os.utime(path, (10, 10))
+        self._sweep()
+        self.assertEqual(len(self.llm.calls), 1)
+        path.write_text("corrected", encoding="utf-8")
+        self._sweep("revised")
+        body = self.llm.calls[-1][1].content
+        self.assertIn("corrected", body)
+        self.assertNotIn("first", body)
+        path.unlink()
+        self._sweep("only-b")
+        body = self.llm.calls[-1][1].content
+        self.assertIn("fact-b", body)
+        self.assertNotIn("revised", body)
+        self.assertNotIn("corrected", body)
+
+    def test_failure_and_empty_reply_do_not_advance_checkpoint(self):
+        self._add("abcd")
+        self._sweep("old")
+        checkpoint = self.mgr._load_manifest()["sources"]
+        self._add("e")
+        self._sweep()  # FakeLLM 抛出异常
+        self._sweep("   ")
+        self.assertEqual(self.output.read_text(encoding="utf-8"), "old")
+        manifest = self.mgr._load_manifest()
+        self.assertIn("aggregate_error", manifest)
+        self.assertEqual(manifest["sources"], checkpoint)
+        self.assertIn("old", self.mgr.context_block())
+        self.assertIn("fact-e", self.mgr.context_block())
+        self._sweep("recovered")
+        self.assertEqual(self.llm.calls[1][1].content, self.llm.calls[-1][1].content)
+        self.assertNotIn("aggregate_error", self.mgr._load_manifest())
+        self.assertIn("recovered", self.mgr.context_block())
+        self._sweep()
+        self.assertEqual(len(self.llm.calls), 4)
+
+    def test_summary_mismatch_or_missing_file_recovers_from_sources(self):
+        self._add("abcd")
+        self._sweep("ok")
+        self.output.write_text("interrupted", encoding="utf-8")
+        self._sweep("restored")
+        self.assertNotIn("interrupted", self.llm.calls[-1][1].content)
+        self.output.unlink()
+        self._sweep("restored-again")
+        self.assertIn("restored-again", self.mgr.context_block())
+
+    def test_long_backlog_keeps_last_session(self):
+        self._add("abcdef")
+        for name in "abc":
+            summary_payload_path(self.tmp, f"session_{name}").write_text(
+                "x" * 16000 + f"end-{name}", encoding="utf-8"
+            )
+        self._sweep("state-1", "state-2", "state-3")
+        self.assertEqual(len(self.llm.calls), 3)
+        for i, name in enumerate("abc"):
+            body = self.llm.calls[i][1].content
+            self.assertLessEqual(len(body), 30000)
+            self.assertIn(f"end-{name}", body)
+            if i:
+                self.assertIn(f"state-{i}", body)
+
+    def test_injection_budget_shares_space_and_keeps_short_summaries(self):
+        self._add("abcd")
+        self._sweep("old-history")
+        summary_payload_path(self.tmp, "session_d").write_text("x" * 5000, encoding="utf-8")
+        block = self.mgr.context_block(max_chars=240)
+        self.assertLessEqual(len(block.split("\n\n", 1)[1]), 240)
+        for part in ("old-history", "fact-c", "fact-b", "已截断"):
+            self.assertIn(part, block)
+        self.assertEqual(self.mgr.context_block(max_chars=0), "")
 
 
 class ContextBlockTest(unittest.TestCase):

@@ -11,8 +11,8 @@
   内容没变（mtime 相同且 status=done）不重提，不重复花 LLM 钱；
 - 可重试：LLM 失败记 ``status=failed, retry+1``，下次启动重试，超过
   ``max_retry``（默认 3 次）放弃并标记 ``failed_done``；
-- 聚合：本次扫描有单会话摘要内容变化（sha256 比对 manifest）才全量重写
-  ``summary.md``，无变化零调用；聚合失败记 ``aggregate_error`` 下次重试。
+- 最近 3 份会话摘要直接注入。只有移出窗口的内容才并入长期记忆，
+  提取时间变化不会把旧会话提升到最近窗口。
 
 ``MemoryManager`` 可无 LLM 构造（``llm=None``），此时仅作为存档器：
 ``append_message`` / ``close_session`` 正常，``sweep`` 无副作用。
@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from ..agent_config import Message
@@ -49,6 +51,8 @@ DEFAULT_MAX_CONTEXT_CHARS = 4000
 
 #: 聚合 manifest 文件名。
 AGGREGATE_MANIFEST = "aggregate.json"
+RECENT_SESSIONS = 3
+MANIFEST_VERSION = 2
 
 
 def new_session_id(now: datetime | None = None) -> str:
@@ -59,6 +63,31 @@ def new_session_id(now: datetime | None = None) -> str:
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """先写同目录临时文件，防止进程中断时留下半份摘要或状态。"""
+    f = NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8")
+    tmp = Path(f.name)
+    try:
+        with f:
+            f.write(text)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _fit_sections(sections: list[str], limit: int) -> str:
+    """短段原样保留，剩余字符在长段之间平分，避免任一会话挤掉其他记忆。"""
+    marker = "…（已截断）"
+    remaining = max(0, limit - 2 * (len(sections) - 1))
+    parts = sections.copy()
+    for count, i in enumerate(sorted(range(len(parts)), key=lambda i: len(parts[i]))):
+        quota = remaining // (len(parts) - count)
+        if len(parts[i]) > quota:
+            parts[i] = parts[i][:max(0, quota - len(marker))] + marker[:quota]
+        remaining -= len(parts[i])
+    return "\n\n".join(parts)[:limit]
 
 
 class MemoryManager:
@@ -111,27 +140,50 @@ class MemoryManager:
 
     # ---- 注入（主循环读取） ----
 
-    def context_block(self, max_chars: int | None = None) -> str:
-        """读取跨会话聚合摘要 summary.md，截断后包成 markdown 段返回。
+    def _window(self) -> tuple[list[Path], list[Path]]:
+        # 会话名含创建时间。重新提取摘要会改变 mtime，不能据此调整先后顺序。
+        paths = sorted(self.memory_dir.glob("*.summary.md"), key=lambda p: p.name)
+        return paths[:-RECENT_SESSIONS], paths[-RECENT_SESSIONS:]
 
-        无摘要文件或内容为空时返回 ""（主循环不注入空段）。
-        """
-        limit = max_chars or self.max_context_chars
-        summary_file = self.memory_dir / "summary.md"
-        try:
-            content = summary_file.read_text(encoding="utf-8").strip()
-        except OSError:
+    def context_block(self, max_chars: int | None = None) -> str:
+        """优先展示最近三次独立摘要，再附加已确认只覆盖较早会话的长期摘要。"""
+        limit = self.max_context_chars if max_chars is None else max_chars
+        if limit <= 0:
             return ""
-        if not content:
+        older, recent = self._window()
+        sections: list[str] = []
+        for path in reversed(recent):
+            try:
+                text = path.read_text(encoding="utf-8").strip()
+            except OSError:
+                continue
+            if text:
+                session_id = path.name.removesuffix(".summary.md")
+                # 提取器写出的标题含同一个 ID，注入时只展示一次。
+                body = text.removeprefix(f"# 会话摘要 {session_id}\n").lstrip()
+                sections.append(f"### 近期会话 {session_id}\n{body}")
+
+        manifest = self._load_manifest()
+        summary = self._read_aggregate()
+        # 兼容仅提供 summary.md 的调用方。旧版全量聚合可能包含近期会话，
+        # 有单会话摘要时必须确认覆盖范围，避免迁移失败时重复注入。
+        if not recent and not manifest:
+            if not summary:
+                return ""
+            return "## 跨会话记忆\n\n" + _fit_sections([summary], limit)
+        if self._valid_prefix(older, manifest, summary):
+            sections.append(f"### 更早会话汇总\n{summary}")
+        if not sections:
             return ""
-        if len(content) > limit:
-            content = content[:limit] + "\n…（已截断）"
-        return f"## 跨会话记忆\n\n{content}"
+        # 嵌套摘要中的一级、二级标题不应提前结束 ContextComposer 的记忆段。
+        sections = [re.sub(r"^#{1,2} ", "#### ", x, flags=re.M) for x in sections]
+        body = _fit_sections(sections, limit)
+        return f"## 跨会话记忆\n\n{body}"
 
     # ---- 汇总（下次启动，由调用方触发） ----
 
     def sweep(self) -> None:
-        """扫描全部会话存档，按状态机汇总并重写跨会话 summary.md。
+        """提取有变化的会话，再将移出近期窗口的摘要增量并入 summary.md。
 
         无 LLM 注入时直接返回（仅存档用途）；出错均不抛出，状态记入
         .state 供下次重试。
@@ -141,13 +193,11 @@ class MemoryManager:
         if not self.memory_dir.is_dir():
             return
 
-        changed = False
         for session_file in sorted(self.memory_dir.glob("session_*.jsonl")):
             session_id = session_file.stem
             if not self._should_process(session_id, session_file):
                 continue
-            if self._process_session(session_id):
-                changed = True
+            self._process_session(session_id)
 
         self._maybe_aggregate()
 
@@ -182,8 +232,8 @@ class MemoryManager:
             return False
         return (datetime.now().timestamp() - mtime) >= self.idle_threshold
 
-    def _process_session(self, session_id: str) -> bool:
-        """汇总单个会话；成功返回 True（触发聚合），失败记状态返回 False。"""
+    def _process_session(self, session_id: str) -> None:
+        """提取单个会话的独立摘要并记录处理状态。"""
         state = self._load_state(session_id)
         session_file = archive_path(self.memory_dir, session_id)
         mtime = session_file.stat().st_mtime
@@ -193,7 +243,7 @@ class MemoryManager:
             self._save_state(
                 session_id, {"status": STATUS_DONE, "archive_mtime": mtime}
             )
-            return False
+            return
 
         try:
             assert self.summarizer is not None
@@ -209,49 +259,92 @@ class MemoryManager:
                     "last_error": str(exc),
                 },
             )
-            return False
+            return
 
-        (self.memory_dir / f"{session_id}.summary.md").write_text(
-            summary_md, encoding="utf-8"
-        )
+        _atomic_write(self.memory_dir / f"{session_id}.summary.md", summary_md)
         self._save_state(
             session_id,
             {"status": STATUS_DONE, "archive_mtime": mtime, "retry": 0},
         )
-        return True
+
+    def _read_aggregate(self) -> str:
+        try:
+            return (self.memory_dir / "summary.md").read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    @staticmethod
+    def _valid_prefix(older: list[Path], manifest: dict, summary: str) -> bool:
+        """上次成功合并的历史必须仍为本次历史的前缀，且摘要与进度相符。"""
+        sources = manifest.get("sources")
+        if (
+            manifest.get("version") != MANIFEST_VERSION
+            or not summary
+            or not isinstance(sources, dict)
+            or not sources
+            or any(not isinstance(v, dict) or not {"stamp", "sha"} <= v.keys()
+                   for v in sources.values())
+            or manifest.get("summary_sha") != _sha256(summary)
+        ):
+            return False
+        return sorted(sources) == [p.name for p in older[:len(sources)]]
 
     def _maybe_aggregate(self) -> None:
-        """所有单会话摘要 → 全量重写 summary.md（内容变化才调 LLM）。"""
-        summaries = sorted(self.memory_dir.glob("*.summary.md"))
-        input_text = "\n".join(
-            f.read_text(encoding="utf-8") for f in summaries
-        )
-        input_sha = _sha256(input_text)
+        """正常只合并新增前缀。旧版迁移、已合并历史变化或进度失配时从独立摘要重建。"""
+        older, _ = self._window()
         manifest = self._load_manifest()
-        if input_sha == manifest.get("input_sha") and not manifest.get(
-            "aggregate_error"
-        ):
-            return  # 幂等：无变化且上次聚合成功
-
-        if not summaries:
-            # 没有任何单会话摘要：清空聚合产物与错误，避免空转。
-            summary_file = self.memory_dir / "summary.md"
-            if summary_file.exists():
-                summary_file.unlink()
-            self._save_manifest({"input_sha": input_sha})
+        output = self.memory_dir / "summary.md"
+        if not older:
+            # 旧版总摘要可能涵盖全部近期会话。保留原文件，但不再注入或用作增量基底。
+            if manifest and manifest.get("sources") != {}:
+                self._save_manifest({"version": MANIFEST_VERSION, "sources": {}})
             return
 
-        try:
-            assert self.summarizer is not None
-            content = self.summarizer.aggregate(
-                [f.read_text(encoding="utf-8") for f in summaries]
-            )
-        except SummarizeError as exc:
-            manifest["aggregate_error"] = str(exc)
-            self._save_manifest(manifest)
-            return
-        (self.memory_dir / "summary.md").write_text(content, encoding="utf-8")
-        self._save_manifest({"input_sha": input_sha})
+        previous = self._read_aggregate()
+        prior = manifest.get("sources", {})
+        if not self._valid_prefix(older, manifest, previous):
+            prior = {}
+            previous = ""
+
+        # 通常只检查已合并文件的大小和时间。文件改写后再比较文本摘要，
+        # 避免仅触碰时间戳就重算长期记忆。
+        sources = {}
+        pending = []
+        rebuild = False
+        for path in older:
+            stat = path.stat()
+            stamp = [stat.st_mtime_ns, stat.st_size]
+            old = prior.get(path.name)
+            if old and old["stamp"] == stamp:
+                sources[path.name] = old
+                continue
+            text = path.read_text(encoding="utf-8")
+            digest = _sha256(text)
+            sources[path.name] = {"stamp": stamp, "sha": digest}
+            if old is None:
+                pending.append(text)
+            elif old["sha"] != digest:
+                rebuild = True
+
+        if rebuild:
+            previous = ""
+            pending = [p.read_text(encoding="utf-8") for p in older]
+        if pending:
+            try:
+                assert self.summarizer is not None
+                previous = self.summarizer.aggregate(pending, previous=previous)
+            except SummarizeError as exc:
+                # 不推进进度。下次重试时仍然从上次成功的摘要和同一批输入开始。
+                self._save_manifest({**manifest, "aggregate_error": str(exc)})
+                return
+            _atomic_write(output, previous)
+        updated = {
+            "version": MANIFEST_VERSION,
+            "sources": sources,
+            "summary_sha": _sha256(previous),
+        }
+        if updated != manifest:
+            self._save_manifest(updated)
 
     # ---- .state 读写 ----
 
@@ -263,16 +356,15 @@ class MemoryManager:
         if not path.is_file():
             return {}
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
         except (OSError, json.JSONDecodeError):
             return {}
 
     def _save_state(self, session_id: str, state: dict[str, Any]) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         path = self._state_path(session_id)
-        path.write_text(
-            json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        _atomic_write(path, json.dumps(state, ensure_ascii=False, indent=2))
 
     def _manifest_path(self) -> Path:
         return self.state_dir / AGGREGATE_MANIFEST
@@ -282,13 +374,13 @@ class MemoryManager:
         if not path.is_file():
             return {}
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
         except (OSError, json.JSONDecodeError):
             return {}
 
     def _save_manifest(self, manifest: dict[str, Any]) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        self._manifest_path().write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2),
-            encoding="utf-8",
+        _atomic_write(
+            self._manifest_path(), json.dumps(manifest, ensure_ascii=False, indent=2)
         )
